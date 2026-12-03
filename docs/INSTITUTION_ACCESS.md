@@ -8,7 +8,9 @@ Educación (3) y Coordinación y Planificación (13).
 El usuario ingresa desde el portal o desde `/copa/login` con su cuenta central.
 La API consulta `/sso/me?audiencia=tablero` en cada petición y toma el rango y
 los alcances vigentes. El inicio del tablero muestra indicadores provinciales
-agregados; Gasto y Gastos desagregados filtran por la jurisdicción asignada.
+agregados. Gasto, Gastos desagregados y el gasto de Posición económica se
+limitan a las jurisdicciones asignadas. En Posición económica, los ingresos
+RON y ROP y el acumulado provisionado corresponden a la provincia.
 
 ## Controles
 

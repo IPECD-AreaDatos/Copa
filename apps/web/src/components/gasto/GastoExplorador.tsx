@@ -1,10 +1,14 @@
-import { useMemo } from "react";
-import { Bar } from "react-chartjs-2";
+import { useEffect, useMemo, useState } from "react";
+import { Chart } from "react-chartjs-2";
 import {
   Chart as ChartJS,
   CategoryScale,
   LinearScale,
+  BarController,
+  LineController,
   BarElement,
+  LineElement,
+  PointElement,
   Tooltip,
   Legend,
 } from "chart.js";
@@ -13,13 +17,102 @@ import {
   GROUPED_RUBRO_LABELS,
 } from "@/lib/gasto/desagregadoVm";
 import { format1M, formatPctOneDecimal } from "@/lib/gasto/logic";
+import { fetchWithAuth } from "@/lib/api";
 import GastoConcentracion from "./GastoConcentracion";
 import GastoCuentas from "./GastoCuentas";
 import GastoMatriz from "./GastoMatriz";
-import GastoLecturaRubro from "./GastoLecturaRubro";
-import { GastoEvolucion, GastoProyeccion, MONTHS } from "./GastoEvolucion";
+import { GastoEvolucion, MONTHS } from "./GastoEvolucion";
 import type { DesagregadoResponse } from "./GastosDesagregadosDashboard";
-ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
+ChartJS.register(CategoryScale, LinearScale, BarController, LineController, BarElement, LineElement, PointElement, Tooltip, Legend);
+
+type RealVariation = { mes: number; variacion: number | null; ipc_source: string };
+
+function EvolucionGeneral({ data }: { data: DesagregadoResponse }) {
+  const [real, setReal] = useState<RealVariation[]>([]);
+  const snapshot = data.meta.is_snapshot;
+  const { anio, mesDesde, mesHasta, estados, fuentes, jurisdicciones, partidas, subPartidas } = data.meta.selected;
+  const params = new URLSearchParams({ anio: String(anio), mesDesde: String(mesDesde), mesHasta: String(mesHasta) });
+  if (estados?.length) params.set("estado", estados.join(","));
+  if (fuentes?.length) params.set("fuente", fuentes.join(","));
+  if (jurisdicciones?.length) params.set("jurisdiccion", jurisdicciones.join(","));
+  if (partidas?.length) params.set("partid", partidas.join(","));
+  if (subPartidas?.length) params.set("subPartid", subPartidas.join(","));
+  const query = params.toString();
+
+  useEffect(() => {
+    if (snapshot) return;
+    const controller = new AbortController();
+    fetchWithAuth(`/copa/copa-api/api/gastos/desagregados/evolucion-real?${query}`, { signal: controller.signal })
+      .then((response) => response.ok ? response.json() as Promise<RealVariation[]> : [])
+      .then((rows) => { if (!controller.signal.aborted) setReal(rows); })
+      .catch(() => { if (!controller.signal.aborted) setReal([]); });
+    return () => controller.abort();
+  }, [query, snapshot]);
+
+  const months = snapshot ? data.monthly.map(({ mes }) => mes)
+    : Array.from({ length: mesHasta - mesDesde + 1 }, (_, index) => mesDesde + index);
+  const totals = new Map(data.monthly.map(({ mes, total }) => [mes, total / 1e6]));
+  const realByMonth = new Map(real.map(({ mes, variacion }) => [mes, variacion]));
+  const compare = real.some(({ variacion }) => variacion !== null);
+
+  return (
+    <article className="chart-container">
+      <h2 className="section-title">{snapshot ? "Crédito del mes" : "Evolución mensual"}</h2>
+      {data.monthly.length ? (
+        <div className="gasto-executive-chart" role="img" aria-label="Evolución mensual del gasto seleccionado">
+          <Chart<"bar" | "line">
+            type="bar"
+            data={{
+              labels: months.map((mes) => MONTHS[mes - 1].slice(0, 3)),
+              datasets: [
+                {
+                  type: "bar",
+                  label: snapshot ? "Crédito (M$)" : "Gasto mensual (M$)",
+                  data: months.map((mes) => totals.get(mes) ?? null),
+                  backgroundColor: "#0f766e",
+                  borderRadius: 5,
+                  yAxisID: "y",
+                  order: 1,
+                },
+                ...(compare ? [{
+                  type: "line" as const,
+                  label: "Variación real interanual (%)",
+                  data: months.map((mes) => realByMonth.get(mes) ?? null),
+                  borderColor: "#9a3412",
+                  backgroundColor: "#9a3412",
+                  borderWidth: 2,
+                  pointRadius: 3,
+                  yAxisID: "real",
+                  order: 0,
+                }] : []),
+              ],
+            }}
+            options={{
+              responsive: true,
+              animation: false,
+              maintainAspectRatio: false,
+              locale: "es-AR",
+              interaction: { mode: "index", intersect: false },
+              scales: {
+                x: { grid: { display: false } },
+                y: { beginAtZero: true, title: { display: true, text: "M$" } },
+                ...(compare ? { real: { type: "linear", position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "% real i.a." } } } : {}),
+              },
+              plugins: { legend: { position: "bottom", labels: { usePointStyle: true } } },
+            }}
+          />
+        </div>
+      ) : <p>Sin registros mensuales.</p>}
+      {!snapshot && (
+        <p className="source-text">
+          {compare ? (
+            <>La línea compara el mismo mes del año anterior a precios constantes. IPC nacional{real.some(({ ipc_source }) => ipc_source === "rem_bcra") ? " con estimación REM para los meses sin dato oficial" : " del INDEC"}.</>
+          ) : "La variación real requiere datos del mismo mes del año anterior e IPC."}
+        </p>
+      )}
+    </article>
+  );
+}
 
 export default function GastoExplorador({
   data,
@@ -79,47 +172,8 @@ export default function GastoExplorador({
           </div>
           {!data.chapters.length && <p>Sin registros para este corte.</p>}
         </article>
-        <article className="chart-container">
-          <h2 className="section-title">
-            {data.meta.is_snapshot ? "Crédito del mes" : "Evolución mensual"}
-          </h2>
-          <div
-            style={{ height: 300 }}
-            role="img"
-            aria-label="Evolución mensual del gasto seleccionado"
-          >
-            <Bar
-              data={{
-                labels: data.monthly.map((r) => MONTHS[r.mes - 1].slice(0, 3)),
-                datasets: [
-                  {
-                    label: "Millones de pesos",
-                    data: data.monthly.map((r) => r.total / 1e6),
-                    backgroundColor: "#0f766e",
-                  },
-                ],
-              }}
-              options={{
-                responsive: true,
-                maintainAspectRatio: false,
-                locale: "es-AR",
-                scales: { y: { beginAtZero: true } },
-                plugins: {
-                  legend: { display: false },
-                  tooltip: {
-                    callbacks: {
-                      label: (context) =>
-                        format1M(data.monthly[context.dataIndex].total),
-                    },
-                  },
-                },
-              }}
-            />
-          </div>
-          {!data.monthly.length && <p>Sin registros mensuales.</p>}
-        </article>
+        <EvolucionGeneral key={data.meta.response_at} data={data} />
       </section>
-      <GastoLecturaRubro data={data} />
       <GastoEvolucion data={data} />
       <GastoConcentracion data={data} explorer />
       <section className="chart-container">
@@ -181,7 +235,6 @@ export default function GastoExplorador({
         </div>
       </section>
       <GastoMatriz rows={matrix} labels={GROUPED_RUBRO_LABELS} />
-      <GastoProyeccion data={data} />
       <GastoCuentas data={data} />
       <section className="chart-container">
         <h2 className="section-title">Desglose por jurisdicción y partida</h2>

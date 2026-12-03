@@ -173,10 +173,10 @@ function isSnapshotState(filters) {
     return filters.estados?.length === 1 && SNAPSHOT_STATES.has(filters.estados[0]);
 }
 
-function buildWhere(filters) {
+function buildWhere(filters, { comparePreviousYear = false } = {}) {
     const params = [filters.anio, filters.mesDesde, filters.mesHasta];
     const conditions = [
-        'anio = $1',
+        comparePreviousYear ? 'anio BETWEEN $1 - 1 AND $1' : 'anio = $1',
         'mes BETWEEN $2 AND $3',
     ];
 

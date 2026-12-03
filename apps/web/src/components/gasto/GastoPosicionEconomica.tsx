@@ -1,20 +1,25 @@
 import { useEffect, useState } from "react";
-import { Bar } from "react-chartjs-2";
+import { Chart } from "react-chartjs-2";
 import {
   Chart as ChartJS,
   CategoryScale,
   LinearScale,
+  BarController,
+  LineController,
   BarElement,
+  LineElement,
+  PointElement,
   Tooltip,
   Legend,
 } from "chart.js";
 import { useAnalytics } from "@/hooks/useAnalytics";
+import type { CopaUser } from "@/hooks/useDashboardSession";
 import { fetchWithAuth } from "@/lib/api";
 import { format1M } from "@/lib/gasto/logic";
 import { MONTHS } from "./GastoEvolucion";
 import GastoMultiSelect from "./GastoMultiSelect";
 import type { DesagregadoResponse } from "./GastosDesagregadosDashboard";
-ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
+ChartJS.register(CategoryScale, LinearScale, BarController, LineController, BarElement, LineElement, PointElement, Tooltip, Legend);
 
 const API_URL = "/copa/copa-api/api/gastos/desagregados/posicion-economica";
 
@@ -26,6 +31,7 @@ type Period = {
 
 type FilterOptions = DesagregadoResponse["meta"]["available"];
 type FilterCatalog = { period: Period; available: FilterOptions };
+type ChartView = "combined" | "bars";
 
 type Filters = Period & {
   fuentes: number[];
@@ -51,14 +57,16 @@ type Position = {
   };
   income_scope: string;
   sources: string[];
+  provisionado?: { monto: number; fecha_corte: string; fuente: string } | null;
 };
 
-export default function GastoPosicionEconomica() {
+export default function GastoPosicionEconomica({ access }: { access?: CopaUser["access"] }) {
   const [selection, setSelection] = useState<{
     available: FilterOptions;
     filters: Filters;
   } | null>(null);
   const [error, setError] = useState("");
+  const [chartView, setChartView] = useState<ChartView>("combined");
   const { logAction } = useAnalytics();
 
   useEffect(() => {
@@ -121,6 +129,7 @@ export default function GastoPosicionEconomica() {
   }
 
   const { available, filters } = selection;
+  const institution = access?.scope === "institution";
   const states = available.estados.filter(
     ({ codigo }) => codigo === "Comprometido" || codigo === "Ordenado",
   );
@@ -201,7 +210,7 @@ export default function GastoPosicionEconomica() {
               value={filters.jurisdiccion}
               onChange={(event) => update({ jurisdiccion: event.target.value })}
             >
-              <option value="">Todas</option>
+              <option value="">{institution ? "Jurisdicciones autorizadas" : "Todas"}</option>
               {available.jurisdicciones.map(({ codigo, nombre }) => (
                 <option key={codigo} value={codigo}>{nombre}</option>
               ))}
@@ -243,12 +252,23 @@ export default function GastoPosicionEconomica() {
           </button>
         </div>
       </section>
-      <ComparacionEconomica key={query} query={query} filters={filters} />
+      <ComparacionEconomica
+        key={query}
+        query={query}
+        filters={filters}
+        chartView={chartView}
+        onChartViewChange={setChartView}
+      />
     </div>
   );
 }
 
-function ComparacionEconomica({ query, filters }: { query: string; filters: Filters }) {
+function ComparacionEconomica({ query, filters, chartView, onChartViewChange }: {
+  query: string;
+  filters: Filters;
+  chartView: ChartView;
+  onChartViewChange: (view: ChartView) => void;
+}) {
   const [position, setPosition] = useState<Position | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -292,14 +312,15 @@ function ComparacionEconomica({ query, filters }: { query: string; filters: Filt
   const incomplete = position.monthly.some(
     (r) => !r.ingresos_completos || r.gastos === null,
   );
+  const provisionado = position.provisionado;
+  const combined = chartView === "combined";
   return (
     <div className="ministerial-analysis">
       <section className="chart-container">
         <h2 className="section-title">Gastos e ingresos</h2>
         <p className="desagregado-scope-note">
-          {position.income_scope} La diferencia es ingresos provinciales menos
-          gasto seleccionado; con un gasto parcial no representa el resultado
-          fiscal provincial.
+          {position.income_scope} La diferencia compara los ingresos provinciales
+          con el gasto del alcance seleccionado.
         </p>
         <p className="source-text">
           Mismo período: {MONTHS[filters.mesDesde - 1]}–
@@ -328,6 +349,18 @@ function ComparacionEconomica({ query, filters }: { query: string; filters: Filt
             </strong>
           </article>
         </div>
+        <article className="gasto-provisionado-card">
+          <div>
+            <h3>Gasto provisionado</h3>
+            <span>Acumulado provincial · último informe recibido</span>
+          </div>
+          <div>
+            <strong>{provisionado ? format1M(provisionado.monto) : "Sin dato informado"}</strong>
+            {provisionado && (
+              <span>{provisionado.fecha_corte.split("-").reverse().join("/")} · {provisionado.fuente}</span>
+            )}
+          </div>
+        </article>
         {incomplete && (
           <p className="desagregado-warning-box">
             {position.monthly
@@ -341,35 +374,64 @@ function ComparacionEconomica({ query, filters }: { query: string; filters: Filt
             períodos con información faltante.
           </p>
         )}
+        <div className="gasto-chart-toolbar">
+          <h3>Comparación mensual</h3>
+          <label>
+            Vista del gráfico
+            <select value={chartView} onChange={(event) => onChartViewChange(event.target.value as ChartView)}>
+              <option value="combined">Barras y línea</option>
+              <option value="bars">Barras comparadas</option>
+            </select>
+          </label>
+        </div>
         <div
-          style={{ height: 340 }}
+          className="gasto-executive-chart"
           role="img"
           aria-label="Comparación mensual de ingresos provinciales y gasto seleccionado"
         >
-          <Bar
+          <Chart<"bar" | "line">
+            key={chartView}
+            type="bar"
             data={{
               labels: position.monthly.map((r) => MONTHS[r.mes - 1]),
               datasets: [
                 {
+                  type: combined ? "line" : "bar",
                   label: "RON + ROP brutos (M$)",
                   data: position.monthly.map((r) =>
                     r.ingresos === null ? null : r.ingresos / 1e6,
                   ),
                   backgroundColor: "#0f766e",
+                  borderColor: "#0f766e",
+                  borderWidth: combined ? 3 : 0,
+                  pointRadius: 3,
+                  borderRadius: 5,
+                  order: 0,
                 },
                 {
+                  type: "bar",
                   label: "Gasto seleccionado (M$)",
                   data: position.monthly.map((r) =>
                     r.gastos === null ? null : r.gastos / 1e6,
                   ),
-                  backgroundColor: "#2563eb",
+                  backgroundColor: "#b91c1c",
+                  borderRadius: 5,
+                  maxBarThickness: 56,
+                  order: 1,
                 },
               ],
             }}
             options={{
               responsive: true,
+              animation: false,
               maintainAspectRatio: false,
-              scales: { y: { beginAtZero: true } },
+              locale: "es-AR",
+              interaction: { mode: "index", intersect: false },
+              scales: {
+                x: { grid: { display: false } },
+                y: { beginAtZero: true, title: { display: true, text: "Millones de pesos" } },
+              },
+              plugins: { legend: { position: "bottom", labels: { usePointStyle: true } } },
             }}
           />
         </div>

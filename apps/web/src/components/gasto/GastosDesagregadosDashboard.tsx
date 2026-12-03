@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAnalytics } from "@/hooks/useAnalytics";
 import { fetchWithAuth } from "@/lib/api";
 import type { CopaUser } from "@/hooks/useDashboardSession";
@@ -99,6 +99,14 @@ type MonthlyRubroRow = {
   filas: number;
 };
 
+type MonthlyJurisdictionRubroRow = {
+  codigo: number;
+  nombre: string;
+  mes: number;
+  rubro: { codigo: string };
+  total: number;
+};
+
 type JurisdictionSubpartidaRow = {
   jurisdiccion: NumericOption & { mapeada: boolean };
   partida: NumericOption;
@@ -154,13 +162,9 @@ export type DesagregadoResponse = {
   rubros: RubroRow[];
   jurisdicciones_rubros: JurisdictionRubroRow[];
   monthly_rubros: MonthlyRubroRow[];
-  monthly_jurisdicciones_rubros: {
-    codigo: number;
-    nombre: string;
-    mes: number;
-    rubro: { codigo: string };
-    total: number;
-  }[];
+  monthly_jurisdicciones_rubros: MonthlyJurisdictionRubroRow[];
+  ejecucion_hasta_corte?: MonthlyJurisdictionRubroRow[];
+  creditos_vigentes?: MonthlyJurisdictionRubroRow[];
   jurisdiccion_subpartidas: JurisdictionSubpartidaRow[];
   controles: Controls;
   ministerial_analysis: MinisterialAnalysis;
@@ -184,7 +188,7 @@ export default function GastosDesagregadosDashboard({
   const singleInstitution =
     institutionOnly && access.jurisdictions.length === 1;
   const [view, setView] = useState<"ministerial" | "summary">(
-    "ministerial",
+    "summary",
   );
   const [year, setYear] = useState("");
   const [monthFrom, setMonthFrom] = useState("1");
@@ -198,7 +202,16 @@ export default function GastosDesagregadosDashboard({
   const [data, setData] = useState<DesagregadoResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [showBackToTop, setShowBackToTop] = useState(false);
+  const pageHeading = useRef<HTMLHeadingElement>(null);
   const { logAction } = useAnalytics();
+
+  useEffect(() => {
+    const update = () => setShowBackToTop(window.scrollY > 480);
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    return () => window.removeEventListener("scroll", update);
+  }, []);
 
   useEffect(() => {
     logAction("Gastos desagregados", "Acceso a apartado");
@@ -319,7 +332,7 @@ export default function GastosDesagregadosDashboard({
     <div className="desagregado-page" aria-busy={loading}>
       <header className="desagregado-heading">
         <div>
-          <h1 className="dashboard-title">Gastos desagregados</h1>
+          <h1 ref={pageHeading} tabIndex={-1} className="dashboard-title">Gastos desagregados</h1>
           <p className="section-subtitle">
             Composición por rubro, jurisdicción, partida y cuenta presupuestaria
           </p>
@@ -487,17 +500,17 @@ export default function GastosDesagregadosDashboard({
         >
           <button
             type="button"
-            aria-pressed={view === "ministerial"}
-            onClick={() => setView("ministerial")}
-          >
-            Análisis consolidado
-          </button>
-          <button
-            type="button"
             aria-pressed={view === "summary"}
             onClick={() => setView("summary")}
           >
             Explorador general
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === "ministerial"}
+            onClick={() => setView("ministerial")}
+          >
+            Análisis consolidado
           </button>
         </nav>
         {view === "ministerial" && <GastoAnalisisMinisterial data={data} />}
@@ -507,6 +520,24 @@ export default function GastosDesagregadosDashboard({
           corrientes, expresados en millones.
         </p>
       </div>
+      {showBackToTop && (
+        <button
+          type="button"
+          className="gasto-back-to-top"
+          aria-label="Volver arriba"
+          title="Volver arriba"
+          onClick={() => {
+            pageHeading.current?.focus({ preventScroll: true });
+            window.scrollTo({
+              top: 0,
+              behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+            });
+          }}
+        >
+          <span aria-hidden="true">↑</span>
+          Arriba
+        </button>
+      )}
     </div>
   );
 }

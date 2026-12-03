@@ -171,9 +171,11 @@ export default function DashboardShell({
         <main>
           {institutionOnly && <aside className="institution-access-banner" aria-label="Institución autorizada">
             <strong>{effectiveAccess?.jurisdictions.map((j) => j.name).join(" · ")}</strong>
-            <span>{user?.rango === "ministerio"
-              ? "Inicio muestra indicadores provinciales agregados; Gasto y Gastos desagregados se limitan a su jurisdicción."
-              : "Acceso de consulta · Los datos y totales corresponden únicamente a su institución."}</span>
+            <span>{activePath === "/posicion-economica"
+              ? "Los ingresos corresponden a toda la provincia. El gasto se limita a las jurisdicciones autorizadas."
+              : user?.rango === "ministerio"
+                ? "Los indicadores de Inicio son provinciales. El detalle del gasto corresponde a las jurisdicciones autorizadas."
+                : "Acceso de consulta · Los datos y totales corresponden únicamente a su institución."}</span>
           </aside>}
           {children}
         </main>

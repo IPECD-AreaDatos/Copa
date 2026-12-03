@@ -13,6 +13,7 @@ consolidado_copa.csv
 
 # Environment Variables
 .env
+apps/api/data/gasto-provisionado.local.json
 
 # OS
 .DS_Store

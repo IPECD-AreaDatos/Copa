@@ -25,14 +25,14 @@ function loadSource(base) {
   }).outputText;
   const localRequire = (name) => name.startsWith('@/') ? loadSource(path.join(sourceRoot, name.slice(2)))
     : name.startsWith('.') ? loadSource(path.resolve(path.dirname(filename), name)) : require(name);
-  vm.runInNewContext(code, { module: loadedModule, exports: loadedModule.exports, require: localRequire, Intl, Date }, { filename });
+  vm.runInNewContext(code, { module: loadedModule, exports: loadedModule.exports, require: localRequire, Intl, Date, URLSearchParams }, { filename });
   cache.set(filename, loadedModule.exports);
   return loadedModule.exports;
 }
 
 const Dashboard = loadSource(path.join(sourceRoot, 'components/gasto/GastoAnalisisMinisterial')).default;
 const Explorer = loadSource(path.join(sourceRoot, 'components/gasto/GastoExplorador')).default;
-const { GastoProyeccion } = loadSource(path.join(sourceRoot, 'components/gasto/GastoEvolucion'));
+const GastoProyeccion = loadSource(path.join(sourceRoot, 'components/gasto/GastoProyeccion')).default;
 const { canAccessEconomicPosition, canAccessGastosDesagregados } = loadSource(path.join(sourceRoot, 'lib/access'));
 const { buildMinisterialAnalysis, referenceJurisdictions } = require('../../api/services/gasto-ministerial');
 const { buildJurisdictionRows, buildJurisdictionRubroRows, buildJurisdictionSubpartidaRows, buildRubroRows, mapJurisdiccion, mapPartida } = require('../../api/services/gasto-desagregado');
@@ -98,14 +98,15 @@ test('nivel general conserva los mismos indicadores y permite comparar organismo
   assert.equal(referenceJurisdictions.includes(27), false);
 });
 
-test('Lectura por rubro precede a Evolución mensual por rubro en el explorador', () => {
+test('Explorador muestra las evoluciones y la proyección queda en Análisis consolidado', () => {
   const data = fixture([1, 3], 'global', false);
   data.subpartidas = [];
   data.chapters = [{ codigo: 100, nombre: 'Personal', total: 240e6, participacion: 100, subpartidas: 1 }];
   data.controles = { total_vs_capitulos: 0, total_vs_rubros: 0, total_vs_jurisdicciones_rubros: 0 };
   const html = renderToStaticMarkup(createElement(Explorer, { data }));
-  assert.ok(html.indexOf('Lectura por rubro') >= 0);
-  assert.ok(html.indexOf('Lectura por rubro') < html.indexOf('Evolución mensual por rubro'));
+  assert.match(html, />Evolución mensual</);
+  assert.match(html, /Evolución mensual por rubro/);
+  assert.doesNotMatch(html, /Lectura por rubro|Promedio mensual y proyección simple/);
 });
 
 test('Personal destaca el último mes y omite Top 3 y máximo cuando es el único rubro', () => {
@@ -115,8 +116,8 @@ test('Personal destaca el último mes y omite Top 3 y máximo cuando es el únic
   const html = renderToStaticMarkup(createElement(GastoProyeccion, { data }));
   assert.match(html, /Mes anterior: \$20 M/);
   assert.match(html, /Último mes del corte: Marzo/);
-  assert.match(html, /\$240 M/);
-  assert.doesNotMatch(html, /Promedio 3 más altos|Punto máximo/);
+  assert.match(html, /\$300 M/);
+  assert.doesNotMatch(html, />Promedio mensual<|Promedio 3 más altos|Punto máximo/);
 });
 
 test('los demás rubros conservan promedio Top 3 y máximo', () => {
@@ -129,17 +130,13 @@ test('los demás rubros conservan promedio Top 3 y máximo', () => {
   assert.doesNotMatch(html, /Mes anterior:/);
 });
 
-test('la sección económica exige rol administrador con alcance general', () => {
+test('Posición económica habilita cuentas globales y ministeriales de Copa', () => {
   const access = { scope: 'global', jurisdictions: [] };
-  for (const origen of ['central', 'central-ensayo']) {
-    assert.equal(canAccessEconomicPosition({ username: 'admin', role: 'admin', origen, access }), true);
-    assert.equal(canAccessEconomicPosition({ username: 'otro-admin', role: 'admin', origen, access }), true);
+  for (const role of ['admin', 'analyst', 'editor', 'user']) {
+    assert.equal(canAccessEconomicPosition({ username: 'global', role, origen: 'central', access }), true);
   }
-  for (const user of [null, {}, { username: 'admin' }, { username: 'gcorrales', access },
-    { username: 'admin', role: 'user', access },
-    { username: 'irodriguez', role: 'editor', origen: 'central-ensayo', access },
-    { username: 'irodriguez', role: 'lector', origen: 'central-ensayo', access },
-    { username: 'admin', role: 'admin', origen: 'central-ensayo', access: { scope: 'institution', jurisdictions: [{ code: 4 }] } }]) {
+  assert.equal(canAccessEconomicPosition({ role: 'user', access: { scope: 'institution', jurisdictions: [{ code: 4 }] } }), true);
+  for (const user of [null, {}, { username: 'admin' }, { access: { scope: 'institution', jurisdictions: [] } }]) {
     assert.equal(canAccessEconomicPosition(user), false);
   }
 });

@@ -14,16 +14,19 @@ export default function GastoCuentas({
   const [chapters, setChapters] = useState<number[]>([]);
   const [includeCop, setIncludeCop] = useState(true);
   const [search, setSearch] = useState("");
+  const [jurisdictions, setJurisdictions] = useState<number[]>([]);
+  const available = useMemo(() => [...new Map(data.jurisdiccion_subpartidas.map(({ jurisdiccion }) => [jurisdiccion.codigo, jurisdiccion])).values()]
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, "es")), [data.jurisdiccion_subpartidas]);
+  const activeJurisdictions = useMemo(() => jurisdictions.filter((code) => available.some((option) => option.codigo === code)), [jurisdictions, available]);
   const groups = useMemo(
-    () =>
-      buildAccountGroups(data.jurisdiccion_subpartidas, chapters, includeCop),
-    [data, chapters, includeCop],
+    () => buildAccountGroups(data.jurisdiccion_subpartidas, chapters, includeCop, activeJurisdictions),
+    [data, chapters, includeCop, activeJurisdictions],
   );
-  const accounts = groups.accounts.filter((a) =>
-    normalizeSearch(`${a.id} ${a.label}`).includes(
-      normalizeSearch(search.trim()),
-    ),
-  );
+  const terms = normalizeSearch(search.trim()).split(/[\s+]+/).filter(Boolean);
+  const accounts = groups.accounts.filter((a) => {
+    const description = normalizeSearch(`${a.id} ${a.codes.join(" ")} ${a.label}`);
+    return terms.every((term) => description.includes(term));
+  });
   const pct = (v: number | null) => (v === null ? "—" : formatPctOneDecimal(v));
   return (
     <>
@@ -41,6 +44,16 @@ export default function GastoCuentas({
             onChange={setChapters}
             allLabel="Todas las partidas"
           />
+          {available.length > 1 && (
+            <GastoMultiSelect
+              label="Jurisdicciones de las cuentas"
+              options={available}
+              selected={activeJurisdictions}
+              onChange={setJurisdictions}
+              allLabel="Todas las jurisdicciones"
+              searchLabel="Buscar jurisdicción"
+            />
+          )}
           <button
             type="button"
             className="gasto-toggle"
@@ -64,6 +77,11 @@ export default function GastoCuentas({
           423 se suman en una cuenta conjunta. La búsqueda conserva los
           denominadores de la selección.
         </p>
+        {terms.length > 0 && (
+          <p className="desagregado-scope-note" aria-live="polite">
+            {accounts.length} {accounts.length === 1 ? "cuenta visible" : "cuentas visibles"} · {format1M(accounts.reduce((sum, account) => sum + account.total, 0))}
+          </p>
+        )}
       </section>
       <section className="chart-container">
         <h2 className="section-title">Personal · partida 100</h2>

@@ -6,7 +6,9 @@ import { scopeDashboardJurisdictions } from "@/lib/gasto/desagregadoVm";
 import GastoConcentracion from "./GastoConcentracion";
 import GastoCuentas from "./GastoCuentas";
 import GastoMatriz from "./GastoMatriz";
-import { GastoEvolucion, GastoProyeccion, MONTHS } from "./GastoEvolucion";
+import { GastoEvolucion, MONTHS } from "./GastoEvolucion";
+import GastoProyeccion from "./GastoProyeccion";
+import GastoTreemap from "./GastoTreemap";
 import type { DesagregadoResponse } from "./GastosDesagregadosDashboard";
 
 type Ranked = {
@@ -221,6 +223,7 @@ export default function GastoAnalisisMinisterial({
             <article key={u.id} className="ministerial-universe">
               <h3>{u.label}</h3>
               <strong>{format1M(u.total)}</strong>
+              <GastoTreemap rubros={u.rubros} data={scopedData} />
               <RankTable
                 rows={u.rubros}
                 denominator={`el total de «${u.label}»`}

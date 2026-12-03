@@ -15,6 +15,7 @@ import type { ChartOptions } from "chart.js";
 import { useAnalytics } from "@/hooks/useAnalytics";
 import { fetchWithAuth } from "@/lib/api";
 import { describeInflationSource, withInflationSource } from "@/lib/inflationSource";
+import HomeMacroIndicators from "./HomeMacroIndicators";
 
 type Period = {
   id: string;
@@ -48,6 +49,7 @@ type MainJson = {
           bruta_current: number | null;
           is_complete: boolean;
           ipc_missing: boolean;
+          ipc_interanual?: number | null;
           ipc_projected?: boolean;
           ipc_source?: "official" | "rem_bcra" | "unavailable";
           ipc_rem_published_at?: string | null;
@@ -602,6 +604,12 @@ La masa salarial total incluye los conceptos de salarios, plus y bonos para los 
           Fuente: INDEC, Ministerio de Economía de la Nación y Contaduría General de la Provincia de Corrientes
         </p>
       </section>
+
+      <HomeMacroIndicators
+        ipc={mainData?.data[currentPeriodId]?.kpi.recaudacion.ipc_interanual}
+        period={kpis?.copa.periodLabelFinal}
+        rem={mainData?.data[currentPeriodId]?.kpi.recaudacion.ipc_projected}
+      />
 
       <section className="section-group">
         <div className="charts-grid-half">

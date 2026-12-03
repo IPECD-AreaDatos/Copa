@@ -78,6 +78,8 @@ export function scopeDashboardJurisdictions(
     jurisdicciones: data.jurisdicciones.filter((r) => codes.includes(r.codigo)),
     jurisdicciones_rubros: jurisdictionRows,
     monthly_jurisdicciones_rubros: monthlyJurisdictions,
+    ejecucion_hasta_corte: data.ejecucion_hasta_corte?.filter((r) => codes.includes(r.codigo)),
+    creditos_vigentes: data.creditos_vigentes?.filter((r) => codes.includes(r.codigo)),
     monthly_rubros: [...monthlyRubros.values()],
     jurisdiccion_subpartidas: data.jurisdiccion_subpartidas.filter((r) =>
       codes.includes(r.jurisdiccion.codigo),
@@ -147,60 +149,95 @@ export function sortMatrixRows<T extends MatrixRow>(
   });
 }
 
+function amountsByJurisdictionAndRubro(rows: DesagregadoResponse["monthly_jurisdicciones_rubros"]) {
+  const amounts = new Map<string, Map<number, number>>();
+  const loadedByJurisdiction = new Map<number, Set<number>>();
+  for (const row of rows) {
+    const loaded = loadedByJurisdiction.get(row.codigo) ?? new Set<number>();
+    loaded.add(row.mes);
+    loadedByJurisdiction.set(row.codigo, loaded);
+    const id = `${row.codigo}|${groupedRubro(row.rubro.codigo)}`;
+    const months = amounts.get(id) ?? new Map<number, number>();
+    months.set(row.mes, (months.get(row.mes) ?? 0) + row.total);
+    amounts.set(id, months);
+  }
+  return { amounts, loadedByJurisdiction };
+}
+
+function completeSum(values: (number | null)[]) {
+  return values.every((value) => value !== null)
+    ? values.reduce<number>((total, value) => total + (value ?? 0), 0)
+    : null;
+}
+
 export function buildProjectionRows(data: DesagregadoResponse) {
   if (data.meta.is_snapshot) return [];
-  const monthly = new Map<string, Map<number, number>>();
-  const jurisdictionMonths = new Map<number, Set<number>>();
-  for (const row of data.monthly_jurisdicciones_rubros) {
-    if (!jurisdictionMonths.has(row.codigo)) jurisdictionMonths.set(row.codigo, new Set());
-    jurisdictionMonths.get(row.codigo)!.add(row.mes);
-    const key = `${row.codigo}|${groupedRubro(row.rubro.codigo)}`;
-    if (!monthly.has(key)) monthly.set(key, new Map());
-    const values = monthly.get(key)!;
-    values.set(row.mes, (values.get(row.mes) ?? 0) + row.total);
-  }
+  const selected = data.monthly_jurisdicciones_rubros;
+  const yearToDate = data.ejecucion_hasta_corte ?? selected;
+  const credits = data.creditos_vigentes ?? [];
+  const monthly = amountsByJurisdictionAndRubro(selected).amounts;
+  const { amounts: yearAmounts, loadedByJurisdiction } = amountsByJurisdictionAndRubro(yearToDate);
+  const creditAmounts = amountsByJurisdictionAndRubro(credits).amounts;
   const loadedMonths = new Set(data.monthly.map((r) => r.mes));
   const referenceMonth = data.meta.selected?.mesHasta
     ?? data.meta.requested?.mesHasta
     ?? Math.max(0, ...loadedMonths);
-  return buildMatrixRows(data)
-    .flatMap((jurisdiction) =>
-      Object.entries(jurisdiction.rubros).map(([code, total]) => {
-        const values =
-          monthly.get(`${jurisdiction.id}|${code}`) ??
-          new Map<number, number>();
-        // Sin movimientos de un rubro en un mes cargado = 0; un mes sin carga
-        // queda fuera del máximo y del Top 3, nunca se inventa como observación.
-        const observed = [...loadedMonths]
-          .map((mes) => ({ mes, total: values.get(mes) ?? 0 }))
-          .sort((a, b) => b.total - a.total || a.mes - b.mes);
-        const top = observed.slice(0, 3);
-        const personal = code === "personal";
-        const referenceAmount = jurisdictionMonths.get(Number(jurisdiction.id))?.has(referenceMonth)
-          ? values.get(referenceMonth) ?? 0
-          : null;
-        return {
-          id: `${jurisdiction.id}|${code}`,
-          jurisdiction: jurisdiction.label,
-          rubro: GROUPED_RUBRO_LABELS[code] ?? code,
-          personal,
-          referenceMonth,
-          referenceAmount,
-          total,
-          average: total / data.meta.requested_months,
-          topAverage: top.length
-            ? top.reduce((sum, r) => sum + r.total, 0) / top.length
-            : null,
-          topCount: top.length,
-          maximum: observed[0]?.total ?? null,
-          maximumMonth: observed[0]?.mes ?? null,
-          annual: personal
-            ? referenceAmount === null ? null : referenceAmount * 12
-            : (total / data.meta.requested_months) * 12,
-        };
-      }),
-    )
-    .sort((a, b) => b.total - a.total);
+  const fiscalMonths = Array.from({ length: referenceMonth }, (_, index) => index + 1);
+  const monthsRemaining = 12 - referenceMonth;
+  const creditMonth = Math.max(0, ...credits.map((r) => r.mes)) || null;
+  const selections = new Map<string, { jurisdiction: string; total: number }>(buildMatrixRows(data).flatMap((row) => Object.entries(row.rubros)
+    .map(([rubro, total]) => [`${row.id}|${rubro}`, { jurisdiction: row.label, total }] as const)));
+  const names = new Map(data.jurisdicciones.map((row) => [row.codigo, row.nombre]));
+  for (const row of [...yearToDate, ...credits]) {
+    const id = `${row.codigo}|${groupedRubro(row.rubro.codigo)}`;
+    if (!selections.has(id)) {
+      selections.set(id, { jurisdiction: row.nombre ?? names.get(row.codigo) ?? `Jurisdicción ${row.codigo}`, total: 0 });
+    }
+  }
+
+  const rows = [...selections].map(([id, { jurisdiction, total }]) => {
+    const [jurisdictionCode, code] = id.split("|");
+    const coverage = loadedByJurisdiction.get(Number(jurisdictionCode));
+    const amounts = yearAmounts.get(id);
+    const executed = coverage && fiscalMonths.every((month) => coverage.has(month))
+      ? fiscalMonths.reduce((sum, month) => sum + (amounts?.get(month) ?? 0), 0)
+      : null;
+    const personal = code === "personal";
+    const observed = personal ? [] : [...loadedMonths]
+      .map((mes) => ({ mes, total: monthly.get(id)?.get(mes) ?? 0 }))
+      .sort((a, b) => b.total - a.total || a.mes - b.mes);
+    const top = observed.slice(0, 3);
+    const credit = creditMonth === null ? null : creditAmounts.get(id)?.get(creditMonth) ?? null;
+    return {
+      id, jurisdiction, total, personal, executed, credit, creditMonth, referenceMonth, monthsRemaining,
+      rubro: GROUPED_RUBRO_LABELS[code] ?? code,
+      referenceAmount: coverage?.has(referenceMonth) ? amounts?.get(referenceMonth) ?? 0 : null,
+      average: personal ? null : total / data.meta.requested_months,
+      topAverage: top.length ? top.reduce((sum, row) => sum + row.total, 0) / top.length : null,
+      topCount: top.length,
+      maximum: observed[0]?.total ?? null,
+      maximumMonth: observed[0]?.mes ?? null,
+    };
+  });
+
+  const otherRows = rows.filter((row) => !row.personal)
+    .sort((a, b) => a.jurisdiction.localeCompare(b.jurisdiction, "es") || a.rubro.localeCompare(b.rubro, "es"));
+  const payroll = rows.filter((row) => row.personal);
+  if (!payroll.length) return otherRows;
+  return [{
+    ...payroll[0],
+    id: "personal",
+    jurisdiction: "Selección completa",
+    total: payroll.reduce((sum, row) => sum + row.total, 0),
+    executed: completeSum(payroll.map(({ executed }) => executed)),
+    credit: completeSum(payroll.map(({ credit }) => credit)),
+    referenceAmount: completeSum(payroll.map(({ referenceAmount }) => referenceAmount)),
+  }, ...otherRows];
+}
+
+export function projectionAtClose(executed: number | null, monthly: number | null, monthsRemaining: number, bonus = 0) {
+  if (executed === null || (monthly === null && monthsRemaining > 0)) return null;
+  return executed + (monthly ?? 0) * monthsRemaining + bonus;
 }
 
 const accountId = (row: AccountRow) =>
@@ -211,10 +248,12 @@ export function buildAccountGroups(
   rows: AccountRow[],
   chapters: number[] = [],
   includeCop = true,
+  jurisdictions: number[] = [],
 ) {
   const selected = rows.filter(
     (r) =>
       (!chapters.length || chapters.includes(r.partida.codigo)) &&
+      (!jurisdictions.length || jurisdictions.includes(r.jurisdiccion.codigo)) &&
       (includeCop || ![571, 587].includes(r.subpartida.codigo)),
   );
   const personalMap = new Map<

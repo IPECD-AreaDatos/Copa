@@ -171,10 +171,18 @@ Cookie: imi_sso=<sesión>
     - `rubros`: Personal; Bienes y servicios (capítulos 200+300); Transferencias; Coparticipación (571 y 587); Seguridad social (533); Bienes de uso; Deuda; Otros (600+800); y Gastos figurativos (900).
     - `jurisdicciones_rubros`: matriz para reproducir `resumen global`, `base` y `por rubro`.
     - `monthly_rubros`: serie mensual por rubro para calcular el promedio observado.
+    - `ejecucion_hasta_corte`: serie desde enero cuando el rango de ejecución empieza en un mes posterior.
+    - `creditos_vigentes`: montos presupuestarios por jurisdicción, rubro y corte mensual de la selección.
     - `jurisdiccion_subpartidas`: ranking por jurisdicción y cuenta, con participación y acumulado para reproducir `BNS Y sERV`.
     - `excel_reference`: valores de referencia de `base`, objetivos manuales de `con proyeccion`, notas de alcance y nombres de los archivos fuente. El contexto 2026 está marcado como inferencia operativa porque no figura en los nombres de archivo.
     - `controles`: diferencias entre el total seleccionado y los agregados por capítulo, rubro y matriz jurisdicción-rubro; deben ser cero salvo redondeos.
 *   **Nota de interpretación**: `Comprometido`, `Cred Ori` y `Cred Vig` son estados alternativos y la API exige seleccionar uno. `Comprometido` se suma en el rango de meses; `Cred Ori` y `Cred Vig` se resuelven como el último snapshot disponible dentro del rango para evitar duplicar presupuestos mensuales. Las descripciones de cuentas provienen de un catálogo de referencia construido con los Excel de desglose y los códigos sin correspondencia se conservan visibles. La referencia Excel no se suma al dato vivo: sirve para comparar el corte enero-junio y deja visibles diferencias de universo o de cálculo.
+
+#### Posición económica y variación real
+
+- `GET /api/gastos/desagregados/posicion-economica` y `/filtros` están disponibles con sesión de Copa. Los filtros de los perfiles ministeriales limitan el gasto a sus jurisdicciones autorizadas. Los ingresos informan RON y ROP brutos provinciales.
+- `GET /api/gastos/desagregados/evolucion-real` devuelve la variación interanual de la misma selección de gasto ajustada por IPC nacional, con la procedencia del IPC para cada mes.
+- El provisionado muestra el monto provincial del último informe recibido, con su fecha de corte y fuente. El servicio lee `apps/api/data/gasto-provisionado.local.json` o el archivo indicado por `COPA_PROVISIONADO_FILE`. Cuando llega el informe, quien actualiza los datos del tablero reemplaza ese archivo de forma atómica. El archivo debe contener un objeto JSON con `monto` numérico en pesos, `fecha_corte` en formato `AAAA-MM-DD` y `fuente` con el nombre del informe. El monto del informe se muestra en una tarjeta propia y se consulta en cada carga.
 
 ---
 

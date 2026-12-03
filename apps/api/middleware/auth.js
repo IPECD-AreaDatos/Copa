@@ -21,7 +21,7 @@ const verifyToken = async (req, res, next) => {
   if (req.user.access.scope === 'institution') {
     const ministryHome = req.user.rango === 'ministerio'
       && req.baseUrl === '/api/dashboard'
-      && req.path === '/home';
+      && ['/home', '/home/mercado'].includes(req.path);
     const allowed = req.baseUrl === '/api/gastos'
       || ministryHome
       || (req.baseUrl === '/api/auth' && ['/me', '/session'].includes(req.path))

@@ -46,7 +46,7 @@ test('nuevos cortes del tablero concilian con datos vivos', { skip: !enabled }, 
         await t.test('RON y ROP brutos concilian mensualmente con SQL, sin transformar faltantes', async () => {
             const position = await invoke('/desagregados/posicion-economica', { ...query, fuente: '10,11' });
             const [ron, rop] = await Promise.all([
-                db.query(`SELECT EXTRACT(MONTH FROM fecha)::int AS mes, SUM(total_general)::numeric AS total
+                db.query(`SELECT EXTRACT(MONTH FROM fecha)::int AS mes, SUM(total_general::numeric) AS total
                     FROM copa_recursos_origen_nacional WHERE EXTRACT(YEAR FROM fecha)=$1 GROUP BY 1`, [period.anio]),
                 db.query(`SELECT mes, SUM(${ROP_AMOUNT_SQL})::numeric AS total FROM copa_reca_rop WHERE anio=$1 GROUP BY mes`, [period.anio]),
             ]);
@@ -70,6 +70,18 @@ test('nuevos cortes del tablero concilian con datos vivos', { skip: !enabled }, 
             assert.ok(response.meta.available.jurisdicciones.every((j) => j.codigo === 4));
             assert.ok(response.monthly_jurisdicciones_rubros.every((j) => j.codigo === 4));
             assert.ok(Math.abs(response.total - combined.total) < 0.01);
+            const scoped = await invoke('/desagregados/posicion-economica', { ...query, fuente: '10,11', jurisdiccion: undefined }, access);
+            assert.deepEqual(scoped.selected.jurisdicciones, [4]);
+            assert.ok(Math.abs(scoped.totals.gastos - combined.total) < 0.01);
+        });
+        await t.test('proyección desde enero y crédito vigente concilian al nivel de rubro', async () => {
+            if (period.mesHasta < 2) return;
+            const scoped = await invoke('/desagregados', { ...query, mesDesde: period.mesHasta, fuente: '10,11' });
+            assert.ok(scoped.ejecucion_hasta_corte.every(({ codigo }) => codigo === 4));
+            assert.ok(Math.abs(scoped.ejecucion_hasta_corte.reduce((sum, row) => sum + row.total, 0) - combined.total) < 0.01);
+            const credit = scoped.creditos_vigentes.reduce((sum, row) => sum + row.total, 0);
+            const expected = scoped.modificaciones_presupuestarias[0]?.vigente;
+            assert.ok(expected != null && Math.abs(credit - expected) < 0.01);
         });
     } finally { await db.pool.end(); }
 });

@@ -8,7 +8,7 @@ const exports = {};
 const filename = new URL('../src/lib/gasto/desagregadoVm.ts', import.meta.url);
 const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 vm.runInNewContext(code, { exports, Intl, Date }, { filename: filename.pathname });
-const { buildProjectionRows, buildAccountGroups, buildMatrixRows, sortMatrixRows, buildConcentration, scopeDashboardJurisdictions } = exports;
+const { buildProjectionRows, projectionAtClose, buildAccountGroups, buildMatrixRows, sortMatrixRows, buildConcentration, scopeDashboardJurisdictions } = exports;
 const account = (jurisdiction, code, total) => ({ jurisdiccion: { codigo: jurisdiction, nombre: `Jur ${jurisdiction}` }, partida: { codigo: Math.floor(code / 100) * 100 }, subpartida: { codigo: code, nombre: `Cuenta ${code}` }, total });
 const snapshot = () => ({
   meta: { requested_months: 4, is_snapshot: false, missing_months: [4] },
@@ -33,7 +33,7 @@ test('Top 3 y máximo se calculan sobre montos mensuales sumados, con meses falt
   assert.equal(result.maximum, 120);
   assert.equal(result.maximumMonth, 1);
   assert.equal(result.topCount, 3);
-  assert.equal(result.annual, 540);
+  assert.equal(result.executed, null);
   data.monthly = [{ mes: 1 }, { mes: 2 }];
   assert.equal(buildProjectionRows(data)[0].topAverage, 90);
   assert.equal(buildProjectionRows(data)[0].topCount, 2);
@@ -50,6 +50,9 @@ test('421 y 423 se consolidan con sus jurisdicciones, filtros y denominadores', 
   assert.equal(groups.accounts[0].jurisdictions[0].total, 120);
   assert.equal(buildAccountGroups(rows).personalTotal, 300);
   assert.equal(buildAccountGroups(rows).restTotal, 350);
+  const scoped = buildAccountGroups(rows, [400, 500], false, [6]);
+  assert.equal(scoped.restTotal, 30);
+  assert.equal(scoped.accounts[0].id, '421+423');
 });
 test('Otros y el orden por columna conservan totales y ajustes negativos', () => {
   const data = snapshot();
@@ -88,11 +91,11 @@ test('Personal usa el último mes del corte y no el mes máximo ni el promedio',
   data.jurisdicciones_rubros = [{ codigo: 4, rubro: { codigo: 'personal' }, total: 120 }];
   const [row] = buildProjectionRows(data);
   assert.equal(row.personal, true);
-  assert.equal(row.average, 30);
+  assert.equal(row.average, null);
   assert.equal(row.referenceMonth, 3);
   assert.equal(row.referenceAmount, 20);
-  assert.equal(row.maximum, 90);
-  assert.equal(row.annual, 240);
+  assert.equal(row.maximum, null);
+  assert.equal(projectionAtClose(row.executed, row.referenceAmount, row.monthsRemaining), 300);
 });
 
 test('Personal no sustituye el mes de referencia ausente y distingue un cero observado', () => {
@@ -101,8 +104,24 @@ test('Personal no sustituye el mes de referencia ausente y distingue un cero obs
   data.monthly_jurisdicciones_rubros = [{ codigo: 4, mes: 1, rubro: { codigo: 'personal' }, total: 120 }];
   data.jurisdicciones_rubros = [{ codigo: 4, rubro: { codigo: 'personal' }, total: 120 }];
   assert.equal(buildProjectionRows(data)[0].referenceAmount, null);
-  assert.equal(buildProjectionRows(data)[0].annual, null);
+  assert.equal(buildProjectionRows(data)[0].executed, null);
   data.monthly_jurisdicciones_rubros.push({ codigo: 4, mes: 4, rubro: { codigo: 'bienes_servicios' }, total: 50 });
   assert.equal(buildProjectionRows(data)[0].referenceAmount, 0);
-  assert.equal(buildProjectionRows(data)[0].annual, 0);
+  assert.equal(buildProjectionRows(data)[0].executed, null);
+});
+
+test('Personal consolida organismos, usa ejecución desde enero y el crédito de un solo corte', () => {
+  const data = snapshot();
+  data.meta.selected = { anio: 2026, mesDesde: 2, mesHasta: 2 };
+  const month = (codigo, mes, total) => ({ codigo, mes, nombre: `Jur ${codigo}`, rubro: { codigo: 'personal' }, total });
+  data.jurisdicciones_rubros = [{ codigo: 4, rubro: { codigo: 'personal' }, total: 20 }];
+  data.monthly_jurisdicciones_rubros = [month(4, 2, 20), month(6, 2, 40)];
+  data.ejecucion_hasta_corte = [month(4, 1, 5), month(6, 1, 10), ...data.monthly_jurisdicciones_rubros];
+  data.creditos_vigentes = [month(4, 1, 250), month(6, 1, 350), month(4, 2, 300), month(6, 2, 400)];
+  const [payroll] = buildProjectionRows(data);
+  assert.equal(buildProjectionRows(data).filter((row) => row.personal).length, 1);
+  assert.equal(payroll.referenceAmount, 60);
+  assert.equal(payroll.executed, 75);
+  assert.equal(payroll.credit, 700);
+  assert.equal(projectionAtClose(payroll.executed, payroll.referenceAmount * 1.1, payroll.monthsRemaining, 20), 755);
 });

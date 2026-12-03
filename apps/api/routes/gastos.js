@@ -2,9 +2,11 @@ const express = require('express');
 const { buildMinisterialAnalysis } = require('../services/gasto-ministerial');
 const router = express.Router();
 const db = require('../db'); // datos_tablero
-const { latestCompletePeriod } = require('../services/gasto-periodo');
+const { currentPeriod, latestCompletePeriod } = require('../services/gasto-periodo');
 const { buildEconomicPosition } = require('../services/gasto-posicion');
 const { canAccessEconomicPosition } = require('../services/gasto-economic-access');
+const { loadProvisionedExpense } = require('../services/gasto-provisionado');
+const { createInflationResolver } = require('../services/inflation-resolver');
 const { ROP_MONTHLY_QUERY } = require('../services/rop-source');
 const authMiddleware = require('../middleware/auth');
 const allowUsers = require('../middleware/allow-users');
@@ -49,7 +51,7 @@ const canViewGastosDesagregados = (req, res, next) => institutionCodes(req)
 
 function requireEconomicPosition(req, res, next) {
     if (canAccessEconomicPosition(req.user)) return next();
-    return res.status(403).json({ message: 'Posición económica disponible para administradores globales, administradores de Copa y analistas de gastos.' });
+    return res.status(403).json({ message: 'Posición económica requiere una cuenta habilitada en Copa.' });
 }
 
 async function detailedPeriod(access) {
@@ -224,21 +226,56 @@ router.get('/desagregados/posicion-economica/filtros', authMiddleware, requireEc
 
 router.get('/desagregados/posicion-economica', authMiddleware, requireEconomicPosition, async (req, res) => {
     try {
-        const filters = buildFilters(req.query);
+        const filters = scopeDetailedFilters(req, buildFilters(req.query));
         if (isSnapshotState(filters)) return res.status(400).json({ message: 'Seleccione Comprometido u Ordenado para comparar gastos e ingresos.' });
         const where = buildWhere(filters);
-        const [expenses, ron, rop] = await Promise.all([
+        const [expenses, ron, rop, provisionado] = await Promise.all([
             db.query(`SELECT mes, SUM(val)::numeric AS total FROM copa_gastos_fte WHERE ${where.text} GROUP BY mes ORDER BY mes`, where.params),
             db.query(`SELECT EXTRACT(YEAR FROM fecha)::int AS anio, EXTRACT(MONTH FROM fecha)::int AS mes,
-                SUM(total_general)::numeric AS ron_bruto FROM copa_recursos_origen_nacional
+                SUM(total_general::numeric) AS ron_bruto FROM copa_recursos_origen_nacional
                 WHERE EXTRACT(YEAR FROM fecha) BETWEEN $1 - 1 AND $1 GROUP BY 1, 2`, [filters.anio]),
             db.query(`SELECT * FROM (${ROP_MONTHLY_QUERY}) AS rop WHERE anio BETWEEN $1 - 1 AND $1`, [filters.anio]),
+            loadProvisionedExpense(),
         ]);
-        return res.json(buildEconomicPosition(filters, expenses.rows, ron.rows, rop.rows));
+        return res.json({ ...buildEconomicPosition(filters, expenses.rows, ron.rows, rop.rows), provisionado });
     } catch (err) {
-        if (err.statusCode === 400) return res.status(400).json({ message: err.message });
+        if (err.statusCode === 400 || err.statusCode === 403) return res.status(err.statusCode).json({ message: err.message });
         console.error('Error al consultar la posición económica:', err.message);
         return res.status(500).json({ message: 'No se pudo cargar la comparación de gastos e ingresos.' });
+    }
+});
+
+router.get('/desagregados/evolucion-real', authMiddleware, canViewGastosDesagregados, async (req, res) => {
+    try {
+        const filters = scopeDetailedFilters(req, buildFilters(req.query));
+        if (isSnapshotState(filters)) return res.json([]);
+        const where = buildWhere(filters, { comparePreviousYear: true });
+        const [result, inflation] = await Promise.all([
+            db.query(`SELECT anio, mes, SUM(val)::numeric AS total FROM copa_gastos_fte
+                WHERE ${where.text}
+                GROUP BY anio, mes ORDER BY anio, mes`, where.params),
+            createInflationResolver(),
+        ]);
+        const actualPeriod = currentPeriod();
+        const previousYear = new Map(result.rows.filter((row) => Number(row.anio) === filters.anio - 1)
+            .map((row) => [Number(row.mes), Number(row.total)]));
+
+        return res.json(result.rows.filter((row) => Number(row.anio) === filters.anio).map((row) => {
+            const mes = Number(row.mes);
+            const periodo = `${filters.anio}-${String(mes).padStart(2, '0')}`;
+            const previous = previousYear.get(mes);
+            const ipc = inflation.resolveYearOverYear(periodo);
+            const comparable = periodo < actualPeriod && previous > 0 && ipc.yoyRate !== null;
+            return {
+                mes,
+                variacion: comparable ? (Number(row.total) / previous / (1 + ipc.yoyRate) - 1) * 100 : null,
+                ipc_source: comparable ? ipc.source : 'unavailable',
+            };
+        }));
+    } catch (err) {
+        if (err.statusCode === 400 || err.statusCode === 403) return res.status(err.statusCode).json({ message: err.message });
+        console.error('Error al consultar la variación real del gasto:', err.code || 'query_failed');
+        return res.status(503).json({ message: 'Variación real momentáneamente indisponible.' });
     }
 });
 
@@ -270,6 +307,10 @@ router.get('/desagregados', authMiddleware, canViewGastosDesagregados, async (re
         const from = `FROM copa_gastos_fte WHERE ${where.text}`;
         const budgetWhere = buildWhere({ ...filters, estados: ['Cred Ori', 'Cred Vig'] });
         const budgetFrom = `FROM copa_gastos_fte WHERE ${budgetWhere.text}`;
+        const snapshot = isSnapshotState(filters);
+        const projectionWhere = buildWhere({ ...filters, mesDesde: 1 });
+        const monthlyByJurisdiction = `SELECT jurisdiccion, mes, ${RUBRO_CASE_SQL} AS rubro,
+            SUM(val)::numeric AS total FROM copa_gastos_fte`;
 
         const [
             chaptersResult,
@@ -284,6 +325,8 @@ router.get('/desagregados', authMiddleware, canViewGastosDesagregados, async (re
             jurisdictionSubpartidasResult,
             budgetResult,
             monthlyJurisdictionRubrosResult,
+            yearToDateResult,
+            monthlyCreditsResult,
         ] = await Promise.all([
             db.query(`
                 SELECT partid,
@@ -377,9 +420,12 @@ router.get('/desagregados', authMiddleware, canViewGastosDesagregados, async (re
                 GROUP BY jurisdiccion
                 ORDER BY jurisdiccion
             `, budgetWhere.params),
-            db.query(`SELECT jurisdiccion, mes, ${RUBRO_CASE_SQL} AS rubro,
-                SUM(val)::numeric AS total, COUNT(*)::int AS row_count
-                ${from} GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, where.params),
+            db.query(`${monthlyByJurisdiction} WHERE ${where.text} GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, where.params),
+            !snapshot && filters.mesDesde > 1
+                ? db.query(`${monthlyByJurisdiction} WHERE ${projectionWhere.text} GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, projectionWhere.params)
+                : null,
+            snapshot ? null : db.query(`${monthlyByJurisdiction} WHERE ${budgetWhere.text}
+                AND tipo_de_g = 'Cred Vig' GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, budgetWhere.params),
         ]);
 
         const chapterRows = buildChapterRows(chaptersResult.rows);
@@ -398,6 +444,10 @@ router.get('/desagregados', authMiddleware, canViewGastosDesagregados, async (re
         const jurisdictionRubroTotal = jurisdictionRubroRows.reduce((sum, row) => sum + row.total, 0);
         const chapterTotal = chapterRows.reduce((sum, row) => sum + row.total, 0);
         const roundDifference = (left, right) => Number((left - right).toFixed(2));
+        const monthlyJurisdictionRubros = (rows) => rows.map((r) => ({
+            ...mapJurisdiccion(r.jurisdiccion), mes: Number(r.mes),
+            rubro: { codigo: r.rubro }, total: numberValue(r.total),
+        }));
 
         res.json({
             meta: {
@@ -430,10 +480,9 @@ router.get('/desagregados', authMiddleware, canViewGastosDesagregados, async (re
             rubros: rubroRows,
             jurisdicciones_rubros: jurisdictionRubroRows,
             monthly_rubros: monthlyRubroRows,
-            monthly_jurisdicciones_rubros: monthlyJurisdictionRubrosResult.rows.map((r) => ({
-                ...mapJurisdiccion(r.jurisdiccion), mes: Number(r.mes),
-                rubro: { codigo: r.rubro }, total: numberValue(r.total),
-            })),
+            monthly_jurisdicciones_rubros: monthlyJurisdictionRubros(monthlyJurisdictionRubrosResult.rows),
+            ...(yearToDateResult ? { ejecucion_hasta_corte: monthlyJurisdictionRubros(yearToDateResult.rows) } : {}),
+            ...(monthlyCreditsResult ? { creditos_vigentes: monthlyJurisdictionRubros(monthlyCreditsResult.rows) } : {}),
             jurisdiccion_subpartidas: jurisdictionSubpartidaRows,
             ministerial_analysis: buildMinisterialAnalysis(jurisdictionSubpartidaRows, institutionCodes(req)),
             modificaciones_presupuestarias: budgetResult.rows.map((r) => ({

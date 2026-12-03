@@ -34,9 +34,11 @@ export function useDashboardSession(options: { required?: boolean } = { required
 
   useEffect(() => {
     let cancelled = false;
-    const markReady = () => {
+    const markReady = (clearUser = false) => {
       queueMicrotask(() => {
-        if (!cancelled) setReady(true);
+        if (cancelled) return;
+        if (clearUser) setUser(null);
+        setReady(true);
       });
     };
 
@@ -47,8 +49,7 @@ export function useDashboardSession(options: { required?: boolean } = { required
     } catch {
       // Safari puede bloquear el acceso al almacenamiento en ciertos modos.
       rememberDashboardUser(null);
-      setUser(null);
-      markReady();
+      markReady(true);
       if (options.required) {
         router.replace("/login");
       }
@@ -110,7 +111,7 @@ export function useDashboardSession(options: { required?: boolean } = { required
         if (cancelled) return;
         localStorage.setItem("copa_user", JSON.stringify(sessionUser));
         const route = pathname.replace(/^\/copa(?=\/|$)/, "") || "/";
-        const institutionRoutes = ["/gasto", "/gastos-desagregados"];
+        const institutionRoutes = ["/gasto", "/gastos-desagregados", "/posicion-economica"];
         const hasMinistryHome = sessionUser.rango === "ministerio" && route === "/";
         if (isInstitutionUser(sessionUser) && !institutionRoutes.includes(route) && !hasMinistryHome) {
           router.replace("/gasto");

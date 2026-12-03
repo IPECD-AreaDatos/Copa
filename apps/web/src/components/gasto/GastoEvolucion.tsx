@@ -1,11 +1,23 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { Line } from "react-chartjs-2";
+import { Chart as ChartJS, CategoryScale, LinearScale, LineElement, PointElement, Tooltip, Legend } from "chart.js";
 import {
   buildGroupedRubros,
-  buildProjectionRows,
   monthlyRubroValues,
 } from "@/lib/gasto/desagregadoVm";
 import { format1M } from "@/lib/gasto/logic";
 import type { DesagregadoResponse } from "./GastosDesagregadosDashboard";
+
+ChartJS.register(CategoryScale, LinearScale, LineElement, PointElement, Tooltip, Legend);
+
+const RUBRO_COLORS: Record<string, string> = {
+  personal: "#075985",
+  bienes_servicios: "#0f766e",
+  transferencias: "#b91c1c",
+  coparticipacion: "#7c3aed",
+  bienes_uso: "#b45309",
+  otros: "#475569",
+};
 
 export const MONTHS = [
   "Enero",
@@ -24,6 +36,9 @@ export const MONTHS = [
 export function GastoEvolucion({ data }: { data: DesagregadoResponse }) {
   const rubros = useMemo(() => buildGroupedRubros(data), [data]);
   const values = useMemo(() => monthlyRubroValues(data), [data]);
+  const { mesDesde, mesHasta } = data.meta.selected;
+  const months = Array.from({ length: mesHasta - mesDesde + 1 }, (_, index) => mesDesde + index);
+  const loaded = new Set(data.monthly_rubros.map((row) => row.mes));
   return (
     <section className="chart-container">
       <h2 className="section-title">Evolución mensual por rubro</h2>
@@ -96,191 +111,34 @@ export function GastoEvolucion({ data }: { data: DesagregadoResponse }) {
           </article>
         ))}
       </div>
-    </section>
-  );
-}
-
-type ProjectionRow = ReturnType<typeof buildProjectionRows>[number];
-const projectionMoney = (value: number | null) =>
-  value === null ? "Sin registros" : format1M(value);
-
-function ProjectionGroup({
-  rows,
-  personal,
-}: {
-  rows: ProjectionRow[];
-  personal: boolean;
-}) {
-  if (!rows.length) return null;
-  return (
-    <div className="gasto-projection-group">
-      <h3 className="gasto-projection-subtitle">
-        {personal
-          ? "Personal · referencia del mes anterior"
-          : "Resto del gasto · promedios y máximos"}
-      </h3>
-      <div className="desagregado-table-scroll desagregado-detail-scroll gasto-desktop-table">
-        <table className="data-table gasto-fit-table gasto-projection-table">
-          <thead>
-            <tr>
-              <th>Jurisdicción</th>
-              {!personal && <th>Rubro</th>}
-              <th className="numeric">Total corte</th>
-              <th className="numeric">Promedio mensual</th>
-              {personal ? (
-                <th className="numeric">Mes anterior · referencia</th>
-              ) : (
-                <>
-                  <th className="numeric">Promedio 3 más altos</th>
-                  <th className="numeric">Punto máximo</th>
-                </>
-              )}
-              <th className="numeric">Ritmo × 12</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.id}>
-                <td>{row.jurisdiction}</td>
-                {!personal && <td>{row.rubro}</td>}
-                <td className="numeric">{format1M(row.total)}</td>
-                <td className="numeric">{format1M(row.average)}</td>
-                {personal ? (
-                  <td className="numeric">
-                    <strong>{projectionMoney(row.referenceAmount)}</strong>
-                    <small> · {MONTHS[row.referenceMonth - 1]}</small>
-                  </td>
-                ) : (
-                  <>
-                    <td className="numeric">
-                      {projectionMoney(row.topAverage)}
-                      {row.topCount < 3 && (
-                        <small> · {row.topCount} {row.topCount === 1 ? "mes" : "meses"}</small>
-                      )}
-                    </td>
-                    <td className="numeric">
-                      {projectionMoney(row.maximum)}
-                      {row.maximumMonth && <small> · {MONTHS[row.maximumMonth - 1]}</small>}
-                    </td>
-                  </>
-                )}
-                <td className="numeric">{projectionMoney(row.annual)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="gasto-mobile-cards">
-        {rows.map((row) => (
-          <article className="gasto-mobile-card" key={row.id}>
-            <h3>{row.jurisdiction} · {row.rubro}</h3>
-            <dl>
-              {personal && (
-                <div className="gasto-mobile-total">
-                  <dt>Mes anterior · {MONTHS[row.referenceMonth - 1]}</dt>
-                  <dd>{projectionMoney(row.referenceAmount)}</dd>
-                </div>
-              )}
-              <div><dt>Total del corte</dt><dd>{format1M(row.total)}</dd></div>
-              <div><dt>Promedio mensual</dt><dd>{format1M(row.average)}</dd></div>
-              {!personal && (
-                <>
-                  <div>
-                    <dt>Promedio 3 más altos{row.topCount < 3 ? ` (${row.topCount} meses)` : ""}</dt>
-                    <dd>{projectionMoney(row.topAverage)}</dd>
-                  </div>
-                  <div>
-                    <dt>Punto máximo{row.maximumMonth ? ` · ${MONTHS[row.maximumMonth - 1]}` : ""}</dt>
-                    <dd>{projectionMoney(row.maximum)}</dd>
-                  </div>
-                </>
-              )}
-              <div><dt>Ritmo × 12</dt><dd>{projectionMoney(row.annual)}</dd></div>
-            </dl>
-          </article>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function GastoProyeccion({ data }: { data: DesagregadoResponse }) {
-  const [selected, setSelected] = useState("");
-  const [goal, setGoal] = useState("");
-  const rows = useMemo(() => buildProjectionRows(data), [data]);
-  if (data.meta.is_snapshot) return null;
-  const personalRows = rows.filter((row) => row.personal);
-  const otherRows = rows.filter((row) => !row.personal);
-  const current = rows.find((row) => row.id === selected) ?? rows[0];
-  const comparisonAmount = current?.personal ? current.referenceAmount : current?.average;
-  const goalMillions = goal.trim() ? Number(goal.replace(",", ".")) : NaN;
-  const goalAmount = Number.isFinite(goalMillions) && goalMillions >= 0 ? goalMillions * 1e6 : null;
-  return (
-    <section className="chart-container">
-      <h2 className="section-title">Promedio mensual y proyección simple</h2>
-      <p className="source-text">
-        El promedio divide el total por los {data.meta.requested_months} meses seleccionados.
-        {personalRows.length > 0 && (
-          <> En Personal, el indicador principal es el mes anterior: el último mes del corte seleccionado.
-            Su ritmo de referencia multiplica ese importe por 12.</>
-        )}
-        {otherRows.length > 0 && (
-          <> En el resto del gasto se conservan el promedio de los 3 meses más altos y el punto máximo.
-            Si hay menos de tres meses cargados se indica cuántos; el ritmo anual usa el promedio mensual por 12.</>
-        )}
-        {" "}Estos ritmos son referencias simples, no pronósticos.
-      </p>
-      {data.meta.missing_months.length > 0 && (
-        <p className="desagregado-warning-box">
-          Meses sin registros: {data.meta.missing_months.map((month) => MONTHS[month - 1]).join(", ")}.
-          El promedio conserva el rango solicitado. En Personal no se reemplaza un mes de referencia faltante por uno anterior.
-        </p>
-      )}
-      {current && (
-        <>
-          <div className="analysis-controls">
-            <label>
-              Jurisdicción y rubro para comparar
-              <select
-                value={current.id}
-                onChange={(event) => { setSelected(event.target.value); setGoal(""); }}
-              >
-                {rows.map((row) => <option key={row.id} value={row.id}>{row.jurisdiction} · {row.rubro}</option>)}
-              </select>
-            </label>
-            <label>
-              Meta mensual de comparación (M$)
-              <input
-                type="text" inputMode="decimal" value={goal}
-                onChange={(event) => setGoal(event.target.value)} placeholder="Ingresar monto"
-              />
-            </label>
+      {!data.meta.is_snapshot && loaded.size > 1 && (
+        <details className="analysis-block">
+          <summary>Ver gráfico por rubro</summary>
+          <div className="gasto-executive-chart" role="img" aria-label="Líneas de gasto mensual por rubro">
+            <Line
+              data={{
+                labels: months.map((mes) => MONTHS[mes - 1].slice(0, 3)),
+                datasets: rubros.map((rubro) => ({
+                  label: rubro.nombre,
+                  data: months.map((mes) => loaded.has(mes) ? (values.get(`${mes}|${rubro.codigo}`) ?? 0) / 1e6 : null),
+                  borderColor: RUBRO_COLORS[rubro.codigo],
+                  backgroundColor: RUBRO_COLORS[rubro.codigo],
+                  tension: 0,
+                  pointRadius: 3,
+                })),
+              }}
+              options={{
+                responsive: true,
+                maintainAspectRatio: false,
+                locale: "es-AR",
+                interaction: { mode: "index", intersect: false },
+                scales: { y: { title: { display: true, text: "Millones de pesos" } } },
+                plugins: { legend: { position: "bottom", labels: { usePointStyle: true } } },
+              }}
+            />
           </div>
-          {current.personal ? (
-            <p className="gasto-personal-reference">
-              <strong>Mes anterior: {projectionMoney(current.referenceAmount)}</strong>
-              <span>Último mes del corte: {MONTHS[current.referenceMonth - 1]} {data.meta.selected?.anio}.</span>
-            </p>
-          ) : (
-            <p className="source-text">
-              Promedio mensual: {format1M(current.average)}. Promedio de los 3 más altos: {projectionMoney(current.topAverage)}.
-              Punto máximo: {projectionMoney(current.maximum)}{current.maximumMonth ? ` (${MONTHS[current.maximumMonth - 1]})` : ""}.
-            </p>
-          )}
-          <p className="source-text">
-            {goalAmount !== null
-              ? comparisonAmount === null || comparisonAmount === undefined
-                ? "Sin registros del mes de referencia para comparar con la meta."
-                : `Diferencia frente a la meta: ${comparisonAmount < goalAmount ? "−" : "+"}${format1M(Math.abs(comparisonAmount - goalAmount))}.`
-              : goal.trim()
-                ? "Ingrese un monto no negativo en millones, sin separadores de miles."
-                : "La meta es opcional y no se guarda."}
-          </p>
-        </>
+        </details>
       )}
-      <ProjectionGroup rows={personalRows} personal />
-      <ProjectionGroup rows={otherRows} personal={false} />
-      {!rows.length && <p>Sin registros de ejecución en este corte.</p>}
     </section>
   );
 }

@@ -17,7 +17,7 @@ export default function PosicionEconomicaPage() {
       <main className="route-status-page">
         <section className="route-status-card">
           <h1>Acceso restringido</h1>
-          <p>Posición económica está disponible para administradores globales, administradores de Copa y analistas de gastos.</p>
+          <p>Posición económica requiere una cuenta habilitada en Copa.</p>
           <Link href={user.access?.scope === "institution" ? "/gasto" : "/"} className="route-status-link">
             Volver al tablero
           </Link>
@@ -33,7 +33,7 @@ export default function PosicionEconomicaPage() {
       displayName={displayName}
       onLogout={logout}
     >
-      <GastoPosicionEconomica />
+      <GastoPosicionEconomica access={user.access} />
     </DashboardShell>
   );
 }

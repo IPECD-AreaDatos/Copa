@@ -1,10 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { mkdtemp, writeFile, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
 const { latestCompletePeriod } = require('../services/gasto-periodo');
 const { buildEconomicPosition } = require('../services/gasto-posicion');
 const { buildFilters, buildWhere, buildJurisdictionSubpartidaRows } = require('../services/gasto-desagregado');
 const { buildMinisterialAnalysis } = require('../services/gasto-ministerial');
 const { canAccessEconomicPosition } = require('../services/gasto-economic-access');
+const { loadProvisionedExpense } = require('../services/gasto-provisionado');
 
 const counts = (anio, mes, count) => ['Comprometido', 'Ordenado', 'Cred Vig'].map((tipo_de_g) => ({ anio, mes, tipo_de_g, row_count: count }));
 test('abre enero–octubre; ignora noviembre en curso sin confundir menos movimientos con falta de carga', () => {
@@ -63,40 +67,60 @@ test('ingresos ausentes, parciales y meses en curso no se convierten en cero ni 
     assert.equal(result.monthly[1].diferencia, null);
     assert.deepEqual(result.totals, { ingresos: null, gastos: 20, diferencia: null });
 });
-test('posición económica queda reservada al rol administrador con alcance global', () => {
-    const global = { scope: 'global', jurisdictions: [] };
-    for (const origen of ['central', 'central-ensayo']) {
-        assert.equal(canAccessEconomicPosition({ username: 'admin', role: 'admin', origen, access: global }), true);
-        assert.equal(canAccessEconomicPosition({ username: 'otro-admin', role: 'admin', origen, access: global }), true);
+test('provisionado publica el último acumulado y su origen, incluido un cero informado', async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), 'copa-provisionado-'));
+    const file = path.join(folder, 'informe.json');
+    try {
+        assert.equal(await loadProvisionedExpense(file), null);
+        const report = { monto: 0, fecha_corte: '2026-11-30', fuente: 'Informe de prueba' };
+        await writeFile(file, JSON.stringify(report));
+        assert.deepEqual(await loadProvisionedExpense(file), report);
+    } finally {
+        await rm(folder, { recursive: true });
     }
-    for (const user of [null, {}, { username: 'admin' }, { username: 'admin', role: 'user', access: global },
-        { username: 'gcorrales', access: global },
-        { username: 'irodriguez', role: 'editor', origen: 'central-ensayo', access: global },
-        { username: 'irodriguez', role: 'lector', origen: 'central-ensayo', access: global },
-        { username: 'admin', role: 'admin', origen: 'central-ensayo', access: { scope: 'institution', jurisdictions: [{ code: 4 }] } }]) {
+});
+test('posición económica admite los rangos globales y ministeriales autenticados', () => {
+    const global = { scope: 'global', jurisdictions: [] };
+    for (const role of ['admin', 'editor', 'analyst', 'user']) {
+        assert.equal(canAccessEconomicPosition({ role, access: global }), true);
+    }
+    assert.equal(canAccessEconomicPosition({ role: 'user', access: { scope: 'institution', jurisdictions: [{ code: 4 }] } }), true);
+    for (const user of [null, {}, { username: 'admin' }, { access: { scope: 'institution', jurisdictions: [] } }]) {
         assert.equal(canAccessEconomicPosition(user), false);
     }
 });
 
-test('la comparación y su catálogo aplican el mismo permiso antes de consultar datos', () => {
+test('la comparación y su catálogo aplican el alcance ministerial en SQL', async (t) => {
     const router = require('../routes/gastos');
-    const global = { scope: 'global', jurisdictions: [] };
-    const institution = { scope: 'institution', jurisdictions: [{ code: 4 }] };
-    for (const path of ['/desagregados/posicion-economica', '/desagregados/posicion-economica/filtros']) {
-        const guard = router.stack.find((layer) => layer.route?.path === path).route.stack.at(-2).handle;
-        for (const user of [
-            { username: 'admin', role: 'user', origen: 'central', access: global },
-            { username: 'analista-central', role: 'analyst', origen: 'central', access: global },
-            { username: 'salud', role: 'user', origen: 'central', access: institution },
-        ]) {
-            let status;
-            guard({ user }, {
-                status(code) { status = code; return this; }, json() {},
-            }, () => assert.fail(`Acceso inesperado a ${path}`));
-            assert.equal(status, 403);
-        }
-        let authorized = false;
-        guard({ user: { username: 'otro-admin', role: 'admin', origen: 'central', access: global } }, {}, () => { authorized = true; });
-        assert.ok(authorized);
+    const queries = [];
+    t.mock.method(require('../db'), 'query', async (sql, params) => {
+        queries.push({ sql, params });
+        if (sql.includes('ARRAY_AGG')) return { rows: [{ jurisdictions: [4] }] };
+        if (sql.includes('GROUP BY anio, mes, tipo_de_g')) return { rows: counts(2025, 10, 100) };
+        return { rows: [] };
+    });
+    const user = { role: 'user', access: { scope: 'institution', jurisdictions: [{ code: 4 }] } };
+    const invoke = async (path, query = {}) => {
+        const handler = router.stack.find((layer) => layer.route?.path === path).route.stack.at(-1).handle;
+        const response = {
+            statusCode: 200, status(code) { this.statusCode = code; return this; }, json(payload) { this.body = payload; },
+        };
+        await handler({ user, query }, response);
+        return response;
+    };
+    const path = '/desagregados/posicion-economica';
+    const denied = await invoke(path, { jurisdiccion: '3,4' });
+    assert.equal(denied.statusCode, 403);
+    assert.equal(queries.length, 0);
+
+    const catalog = await invoke(`${path}/filtros`);
+    assert.deepEqual(catalog.body.available.jurisdicciones.map(({ codigo }) => codigo), [4]);
+    const response = await invoke(path);
+    assert.deepEqual(response.body.selected.jurisdicciones, [4]);
+    const expenseQueries = queries.filter(({ sql }) => sql.includes('FROM copa_gastos_fte'));
+    assert.equal(expenseQueries.length, 3);
+    for (const { sql, params } of expenseQueries) {
+        assert.match(sql, /jurisdiccion = ANY\(/);
+        assert.ok(params.some((value) => JSON.stringify(value) === '[4]'));
     }
 });

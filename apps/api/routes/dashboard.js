@@ -7,6 +7,7 @@ const { createInflationResolver } = require('../services/inflation-resolver');
 const { periodId, nullableNumber, mapValue, createDashboardCompleteness } = require('../services/dashboard-completeness');
 const { loadMonthlyDashboard } = require('../services/monthly-dashboard');
 const { ROP_MONTHLY_QUERY } = require('../services/rop-source');
+const { loadMarketIndicators } = require('../services/macro-indicators');
 
 function monthlyReportAuth(req, res, next) {
     const expected = process.env.MONTHLY_REPORT_JOB_SECRET;
@@ -178,6 +179,7 @@ router.get('/home', authMiddleware, async (req, res) => {
                     recaudacion: { 
                         bruta_current: ronComplete ? ronBruto / 1000000 : null,
                         is_complete: ronComplete,
+                        ipc_interanual: vIpc === null ? null : vIpc * 100,
                         ...ipcMeta
                     },
                     rop: {
@@ -258,6 +260,10 @@ router.get('/home', authMiddleware, async (req, res) => {
         console.error('Error in /home:', err);
         res.status(500).json({ message: err.message });
     }
+});
+
+router.get('/home/mercado', authMiddleware, async (_req, res) => {
+    return res.json(await loadMarketIndicators());
 });
 
 /**
