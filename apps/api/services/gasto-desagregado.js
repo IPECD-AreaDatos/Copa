@@ -27,6 +27,7 @@ const ESTADO_LABELS = Object.freeze({
     'Cred Ori': 'Crédito original',
     'Cred Vig': 'Crédito vigente',
     'Ordenado': 'Ordenado',
+    'Pagado': 'Pagado',
 });
 
 const SNAPSHOT_STATES = new Set(['Cred Ori', 'Cred Vig']);

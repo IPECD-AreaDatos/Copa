@@ -1688,7 +1688,7 @@ footer.app-footer {
 .desagregado-chapter-filter .gasto-multi-menu { left: auto; right: 0; min-width: min(330px, 80vw); max-height: 380px; }
 .desagregado-chapter-filter .gasto-multi-option { flex-direction: row; text-transform: none; letter-spacing: normal; cursor: pointer; font-weight: 400; }
 .gasto-multi-search { width: 100%; margin-bottom: 6px; }
-.desagregado-chapter-filter input[type="checkbox"] { width: 16px; height: 16px; min-height: 16px; padding: 0; flex-shrink: 0; accent-color: var(--brand-green); }
+.desagregado-chapter-filter input:is([type="checkbox"], [type="radio"]) { width: 16px; height: 16px; min-height: 16px; padding: 0; flex-shrink: 0; accent-color: var(--brand-green); }
 .desagregado-chapter-preset { display: block; width: 100%; padding: 10px 8px; border: 0; border-radius: 6px; text-align: left; background: transparent; color: var(--text-primary); font: inherit; font-size: 0.82rem; cursor: pointer; }
 .desagregado-chapter-preset:hover, .desagregado-chapter-preset[aria-pressed="true"] { background: #ecfdf5; color: #065f46; }
 .desagregado-chapter-help { padding: 8px; margin: 0; font-size: 0.75rem; color: var(--text-secondary); border-bottom: 1px solid #e2e8f0; }
@@ -1727,6 +1727,11 @@ footer.app-footer {
 .analysis-detail-scroll { max-height: 580px; margin-top: 12px; }
 .ministerial-analysis { display: grid; gap: 22px; min-width: 0; }
 .ministerial-analysis .desagregado-card-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.ministerial-analysis .gasto-universes-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  align-items: start;
+}
+.gasto-universes-grid .analysis-block { padding-inline: 10px; }
 .ministerial-analysis .chart-container { min-width: 0; }
 .ministerial-universe { min-width: 0; padding: 12px; border: 1px solid var(--border-color, #cbd5e1); border-radius: 10px; }
 .ministerial-universe > strong { font-size: 24px; color: #0f766e; display: block; margin: 12px 0; }

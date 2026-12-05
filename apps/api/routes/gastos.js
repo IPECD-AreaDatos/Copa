@@ -309,6 +309,10 @@ router.get('/desagregados', authMiddleware, canViewGastosDesagregados, async (re
         const budgetFrom = `FROM copa_gastos_fte WHERE ${budgetWhere.text}`;
         const snapshot = isSnapshotState(filters);
         const projectionWhere = buildWhere({ ...filters, mesDesde: 1 });
+        const includesPayroll = !filters.partidas?.length || filters.partidas.includes(100);
+        const payrollWhere = !snapshot && includesPayroll
+            ? buildWhere({ ...filters, mesDesde: 1, partidas: [100], estados: ['Ordenado', 'Pagado'] })
+            : null;
         const monthlyByJurisdiction = `SELECT jurisdiccion, mes, ${RUBRO_CASE_SQL} AS rubro,
             SUM(val)::numeric AS total FROM copa_gastos_fte`;
 
@@ -327,6 +331,7 @@ router.get('/desagregados', authMiddleware, canViewGastosDesagregados, async (re
             monthlyJurisdictionRubrosResult,
             yearToDateResult,
             monthlyCreditsResult,
+            payrollResult,
         ] = await Promise.all([
             db.query(`
                 SELECT partid,
@@ -426,6 +431,11 @@ router.get('/desagregados', authMiddleware, canViewGastosDesagregados, async (re
                 : null,
             snapshot ? null : db.query(`${monthlyByJurisdiction} WHERE ${budgetWhere.text}
                 AND tipo_de_g = 'Cred Vig' GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, budgetWhere.params),
+            payrollWhere ? db.query(`
+                SELECT jurisdiccion, mes, tipo_de_g, SUM(val)::numeric AS total
+                FROM copa_gastos_fte WHERE ${payrollWhere.text}
+                GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
+            `, payrollWhere.params) : null,
         ]);
 
         const chapterRows = buildChapterRows(chaptersResult.rows);
@@ -483,6 +493,10 @@ router.get('/desagregados', authMiddleware, canViewGastosDesagregados, async (re
             monthly_jurisdicciones_rubros: monthlyJurisdictionRubros(monthlyJurisdictionRubrosResult.rows),
             ...(yearToDateResult ? { ejecucion_hasta_corte: monthlyJurisdictionRubros(yearToDateResult.rows) } : {}),
             ...(monthlyCreditsResult ? { creditos_vigentes: monthlyJurisdictionRubros(monthlyCreditsResult.rows) } : {}),
+            ...(payrollResult ? { personal_ejecucion: payrollResult.rows.map((row) => ({
+                ...mapJurisdiccion(row.jurisdiccion), mes: Number(row.mes), estado: row.tipo_de_g,
+                rubro: { codigo: 'personal' }, total: numberValue(row.total),
+            })) } : {}),
             jurisdiccion_subpartidas: jurisdictionSubpartidaRows,
             ministerial_analysis: buildMinisterialAnalysis(jurisdictionSubpartidaRows, institutionCodes(req)),
             modificaciones_presupuestarias: budgetResult.rows.map((r) => ({

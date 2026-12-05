@@ -69,6 +69,7 @@ test('nuevos cortes del tablero concilian con datos vivos', { skip: !enabled }, 
             const response = await invoke('/desagregados', { ...query, fuente: '10,11', jurisdiccion: undefined }, access);
             assert.ok(response.meta.available.jurisdicciones.every((j) => j.codigo === 4));
             assert.ok(response.monthly_jurisdicciones_rubros.every((j) => j.codigo === 4));
+            assert.ok(response.personal_ejecucion.every((j) => j.codigo === 4));
             assert.ok(Math.abs(response.total - combined.total) < 0.01);
             const scoped = await invoke('/desagregados/posicion-economica', { ...query, fuente: '10,11', jurisdiccion: undefined }, access);
             assert.deepEqual(scoped.selected.jurisdicciones, [4]);
@@ -82,6 +83,11 @@ test('nuevos cortes del tablero concilian con datos vivos', { skip: !enabled }, 
             const credit = scoped.creditos_vigentes.reduce((sum, row) => sum + row.total, 0);
             const expected = scoped.modificaciones_presupuestarias[0]?.vigente;
             assert.ok(expected != null && Math.abs(credit - expected) < 0.01);
+            const { rows } = await db.query(`SELECT SUM(val)::numeric AS total FROM copa_gastos_fte
+                WHERE anio=$1 AND mes BETWEEN 1 AND $2 AND jurisdiccion=4 AND codigo_fuente IN (10,11)
+                AND tipo_de_g='Ordenado' AND partid=100`, [period.anio, period.mesHasta]);
+            const orderedPayroll = scoped.personal_ejecucion.filter(({ estado }) => estado === 'Ordenado');
+            assert.ok(Math.abs(orderedPayroll.reduce((sum, row) => sum + row.total, 0) - Number(rows[0].total)) < 0.01);
         });
     } finally { await db.pool.end(); }
 });

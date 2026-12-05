@@ -173,6 +173,7 @@ Cookie: imi_sso=<sesión>
     - `monthly_rubros`: serie mensual por rubro para calcular el promedio observado.
     - `ejecucion_hasta_corte`: serie desde enero cuando el rango de ejecución empieza en un mes posterior.
     - `creditos_vigentes`: montos presupuestarios por jurisdicción, rubro y corte mensual de la selección.
+    - `personal_ejecucion`: nómina de la partida 100 desde enero por jurisdicción, mes y estado disponible (`Pagado` u `Ordenado`). Conserva las fuentes y las jurisdicciones del alcance seleccionado. La proyección de Personal mantiene separados esos estados. El corte del resto de los gastos sigue el filtro superior.
     - `jurisdiccion_subpartidas`: ranking por jurisdicción y cuenta, con participación y acumulado para reproducir `BNS Y sERV`.
     - `excel_reference`: valores de referencia de `base`, objetivos manuales de `con proyeccion`, notas de alcance y nombres de los archivos fuente. El contexto 2026 está marcado como inferencia operativa porque no figura en los nombres de archivo.
     - `controles`: diferencias entre el total seleccionado y los agregados por capítulo, rubro y matriz jurisdicción-rubro; deben ser cero salvo redondeos.
@@ -181,8 +182,15 @@ Cookie: imi_sso=<sesión>
 #### Posición económica y variación real
 
 - `GET /api/gastos/desagregados/posicion-economica` y `/filtros` están disponibles con sesión de Copa. Los filtros de los perfiles ministeriales limitan el gasto a sus jurisdicciones autorizadas. Los ingresos informan RON y ROP brutos provinciales.
+- `totals` resume todo el período seleccionado y conserva como faltantes las sumas incompletas. `comparison` devuelve los meses comunes y sus subtotales cuando están disponibles ingresos completos y gasto para la misma selección.
 - `GET /api/gastos/desagregados/evolucion-real` devuelve la variación interanual de la misma selección de gasto ajustada por IPC nacional, con la procedencia del IPC para cada mes.
-- El provisionado muestra el monto provincial del último informe recibido, con su fecha de corte y fuente. El servicio lee `apps/api/data/gasto-provisionado.local.json` o el archivo indicado por `COPA_PROVISIONADO_FILE`. Cuando llega el informe, quien actualiza los datos del tablero reemplaza ese archivo de forma atómica. El archivo debe contener un objeto JSON con `monto` numérico en pesos, `fecha_corte` en formato `AAAA-MM-DD` y `fuente` con el nombre del informe. El monto del informe se muestra en una tarjeta propia y se consulta en cada carga.
+- El provisionado muestra el acumulado provincial del último informe. Los administradores pueden consultarlo o cargarlo desde Actualización de datos mediante `GET` y `PUT /api/admin/gasto-provisionado`. El `PUT` requiere sesión de administrador, origen de Copa y un objeto JSON con `monto` en pesos, `fecha_corte` en formato `AAAA-MM-DD` y `fuente` con el nombre del informe. El servicio reemplaza de forma atómica `apps/api/data/gasto-provisionado.local.json` o el archivo indicado por `COPA_PROVISIONADO_FILE`.
+
+Para contrastar las reglas de proyección de gastos distintos de Personal,
+ejecutar `node scripts/evaluar-proyeccion-gasto.js 2026` desde `apps/api`.
+La prueba usa observaciones históricas en Ordenado, Fuente 10. Compara tres
+reglas de referencia y una tendencia log-lineal sobre los mismos rubros y meses,
+con el error absoluto ponderado y el tiempo de cálculo.
 
 ---
 

@@ -3,6 +3,7 @@ import { Line } from "react-chartjs-2";
 import { buildProjectionRows, projectionAtClose, scopeDashboardJurisdictions } from "@/lib/gasto/desagregadoVm";
 import { format1M } from "@/lib/gasto/logic";
 import { MONTHS } from "./GastoEvolucion";
+import GastoMultiSelect from "./GastoMultiSelect";
 import type { DesagregadoResponse } from "./GastosDesagregadosDashboard";
 
 type ProjectionRow = ReturnType<typeof buildProjectionRows>[number];
@@ -23,7 +24,7 @@ function nonNegative(input: string) {
   return Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-function PayrollProjection({ row, anio }: { row: ProjectionRow; anio: number }) {
+function PayrollProjection({ row, anio, basis }: { row: ProjectionRow; anio: number; basis: string }) {
   const [raise, setRaise] = useState("0");
   const [bonusAmount, setBonusAmount] = useState("");
   const [installments, setInstallments] = useState<number | null>(null);
@@ -42,6 +43,7 @@ function PayrollProjection({ row, anio }: { row: ProjectionRow; anio: number }) 
       <p className="gasto-personal-reference">
         <strong>Mes anterior: {money(row.referenceAmount)}</strong>
         <span>Último mes del corte: {MONTHS[row.referenceMonth - 1]} {anio}.</span>
+        <span>Base de la nómina: {basis === "Pagado" ? "pago efectivo" : basis}.</span>
       </p>
       {row.monthsRemaining > 0 && (
         <div className="analysis-controls">
@@ -66,7 +68,7 @@ function PayrollProjection({ row, anio }: { row: ProjectionRow; anio: number }) 
         </div>
       )}
       <dl className="gasto-payroll-metrics">
-        <div><dt>Total del corte</dt><dd>{format1M(row.total)}</dd></div>
+        <div><dt>Total del corte</dt><dd>{money(row.cutAmount)}</dd></div>
         <div><dt>Ejecutado desde enero</dt><dd>{money(row.executed)}</dd></div>
         <div><dt>Crédito vigente{row.creditMonth ? ` · ${MONTHS[row.creditMonth - 1]}` : ""}</dt><dd>{money(row.credit)}</dd></div>
         <div><dt>Saldo de crédito</dt><dd>{money(availableBudget(row))}</dd></div>
@@ -74,8 +76,9 @@ function PayrollProjection({ row, anio }: { row: ProjectionRow; anio: number }) 
         <div><dt>Refuerzo estimado</dt><dd>{pendingBonus ? "Falta importe de aguinaldo" : money(requiredBudget(row, close))}</dd></div>
       </dl>
       <p className="desagregado-scope-note">
-        Cierre estimado sobre el ejecutado desde enero, la última nómina y los {row.monthsRemaining} meses restantes.
-        Las cuotas se sugieren según los cierres de junio y diciembre. Cargá el importe de aguinaldo que falte incorporar a la estimación.
+        {basis === "Ordenado" && "El pago efectivo requiere registros de la nómina en estado Pagado. "}
+        Cierre estimado sobre el acumulado desde enero y la última nómina aplicada a {row.monthsRemaining} {row.monthsRemaining === 1 ? "mes restante" : "meses restantes"}.
+        Las cuotas se sugieren según los cierres de junio y diciembre.
       </p>
     </div>
   );
@@ -141,24 +144,43 @@ function OtherExpenses({ rows }: { rows: ProjectionRow[] }) {
 export default function GastoProyeccion({ data }: { data: DesagregadoResponse }) {
   const [jurisdiction, setJurisdiction] = useState("");
   const [order, setOrder] = useState<"rubro" | "credit" | "spending">("rubro");
+  const [jurisdictionOrder, setJurisdictionOrder] = useState<"name" | "credit" | "spending">("name");
+  const [preferredPayroll, setPreferredPayroll] = useState<"Ordenado" | "Pagado" | null>(null);
   const [selected, setSelected] = useState("");
   const [goal, setGoal] = useState("");
   const jurisdictions = useMemo(() => {
     const options = new Map(data.jurisdicciones.map((row) => [row.codigo, row.nombre]));
-    for (const row of [...(data.ejecucion_hasta_corte ?? []), ...(data.creditos_vigentes ?? [])]) {
+    for (const row of [...(data.ejecucion_hasta_corte ?? []), ...(data.creditos_vigentes ?? []), ...(data.personal_ejecucion ?? [])]) {
       options.set(row.codigo, row.nombre ?? options.get(row.codigo) ?? `Jurisdicción ${row.codigo}`);
     }
-    return [...options].sort(([, a], [, b]) => a.localeCompare(b, "es"));
+    return [...options].map(([codigo, nombre]) => ({ codigo, nombre })).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
   }, [data]);
-  const activeJurisdiction = jurisdictions.some(([code]) => String(code) === jurisdiction) ? jurisdiction : "";
+  const activeJurisdiction = jurisdictions.some(({ codigo }) => String(codigo) === jurisdiction) ? jurisdiction : "";
   const scoped = useMemo(() => activeJurisdiction ? scopeDashboardJurisdictions(data, [Number(activeJurisdiction)]) : data, [data, activeJurisdiction]);
-  const rows = useMemo(() => buildProjectionRows(scoped), [scoped]);
+  const paidAvailable = scoped.personal_ejecucion?.some(({ estado }) => estado === "Pagado");
+  const orderedAvailable = scoped.personal_ejecucion?.some(({ estado }) => estado === "Ordenado");
+  const payrollBasis = paidAvailable && !(orderedAvailable && preferredPayroll === "Ordenado") ? "Pagado" : "Ordenado";
+  const rows = useMemo(() => buildProjectionRows(scoped, payrollBasis), [scoped, payrollBasis]);
   if (data.meta.is_snapshot) return null;
 
+  const { anio, mesDesde, mesHasta } = data.meta.selected ?? data.meta.requested;
+  const selectedState = data.meta.selected.estados?.[0] ?? "Comprometido";
+  const displayedPayrollBasis = scoped.personal_ejecucion === undefined ? selectedState : payrollBasis;
   const payroll = rows.find((row) => row.personal);
-  const otherRows = rows.filter((row) => !row.personal).sort((a, b) => {
-    const byJurisdiction = a.jurisdiction.localeCompare(b.jurisdiction, "es");
-    if (byJurisdiction) return byJurisdiction;
+  const otherRows = rows.filter((row) => !row.personal);
+  const valuesByJurisdiction = new Map<string, number>();
+  if (jurisdictionOrder === "credit") {
+    for (const row of scoped.modificaciones_presupuestarias) {
+      if (row.mes === mesHasta && row.vigente !== null) valuesByJurisdiction.set(row.nombre, row.vigente);
+    }
+  } else if (jurisdictionOrder === "spending") {
+    for (const row of scoped.jurisdicciones) valuesByJurisdiction.set(row.nombre, row.total);
+  }
+  otherRows.sort((a, b) => {
+    if (a.jurisdiction !== b.jurisdiction) {
+      return (valuesByJurisdiction.get(b.jurisdiction) ?? -Infinity) - (valuesByJurisdiction.get(a.jurisdiction) ?? -Infinity)
+        || a.jurisdiction.localeCompare(b.jurisdiction, "es");
+    }
     if (order === "credit") return (b.credit ?? -Infinity) - (a.credit ?? -Infinity);
     if (order === "spending") return b.total - a.total;
     return a.rubro.localeCompare(b.rubro, "es");
@@ -170,20 +192,31 @@ export default function GastoProyeccion({ data }: { data: DesagregadoResponse })
   for (const row of scoped.creditos_vigentes ?? []) {
     creditByMonth.set(row.mes, (creditByMonth.get(row.mes) ?? 0) + row.total);
   }
-  const { anio, mesDesde, mesHasta } = data.meta.selected ?? data.meta.requested;
   const creditMonths = Array.from({ length: mesHasta - mesDesde + 1 }, (_, index) => mesDesde + index);
 
   return (
     <section className="chart-container">
       <h2 className="section-title">Promedio mensual y proyección simple</h2>
-      <p className="desagregado-scope-note">Ejecución en estado {data.meta.selected.estados?.[0] ?? "Comprometido"}.</p>
+      <p className="desagregado-scope-note">Estado del corte: {selectedState}.</p>
       <div className="analysis-controls">
         {jurisdictions.length > 1 && (
+          <GastoMultiSelect
+            label="Jurisdicción de la proyección"
+            options={jurisdictions}
+            selected={activeJurisdiction ? [Number(activeJurisdiction)] : []}
+            onChange={([code]) => setJurisdiction(code === undefined ? "" : String(code))}
+            allLabel="Todas las jurisdicciones seleccionadas"
+            jurisdiction
+            single
+          />
+        )}
+        {!activeJurisdiction && jurisdictions.length > 1 && otherRows.length > 0 && (
           <label>
-            Jurisdicción de la proyección
-            <select value={activeJurisdiction} onChange={(event) => setJurisdiction(event.target.value)}>
-              <option value="">Todas las jurisdicciones seleccionadas</option>
-              {jurisdictions.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+            Orden de las jurisdicciones
+            <select value={jurisdictionOrder} onChange={(event) => setJurisdictionOrder(event.target.value as typeof jurisdictionOrder)}>
+              <option value="name">Nombre</option>
+              <option value="credit">Crédito vigente al corte</option>
+              <option value="spending">Gasto del corte</option>
             </select>
           </label>
         )}
@@ -197,8 +230,17 @@ export default function GastoProyeccion({ data }: { data: DesagregadoResponse })
             </select>
           </label>
         )}
+        {paidAvailable && orderedAvailable && (
+          <label>
+            Base de Personal
+            <select value={payrollBasis} onChange={(event) => setPreferredPayroll(event.target.value as "Ordenado" | "Pagado")}>
+              <option value="Pagado">Pago efectivo</option>
+              <option value="Ordenado">Ordenado</option>
+            </select>
+          </label>
+        )}
       </div>
-      {payroll && <PayrollProjection row={payroll} anio={anio} key={payroll.referenceMonth} />}
+      {payroll && <PayrollProjection row={payroll} anio={anio} basis={displayedPayrollBasis} key={`${anio}-${payroll.referenceMonth}-${displayedPayrollBasis}`} />}
       {otherRows.length > 0 && (
         <>
           <p className="source-text">

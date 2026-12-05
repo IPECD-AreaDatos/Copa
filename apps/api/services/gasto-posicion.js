@@ -20,9 +20,18 @@ function buildEconomicPosition(filters, expenseRows, ronRows, ropRows, now = new
     });
     const total = (key) => monthly.every((r) => r[key] !== null)
         ? monthly.reduce((n, r) => n + r[key], 0) : null;
+    const comparable = monthly.filter(({ diferencia }) => diferencia !== null);
+    const comparableTotal = (key) => comparable.length
+        ? comparable.reduce((sum, row) => sum + row[key], 0) : null;
     return {
         selected: filters, monthly,
         totals: { ingresos: total('ingresos'), gastos: total('gastos'), diferencia: total('diferencia') },
+        comparison: {
+            months: comparable.map(({ mes }) => mes),
+            ingresos: comparableTotal('ingresos'),
+            gastos: comparableTotal('gastos'),
+            diferencia: comparableTotal('diferencia'),
+        },
         sources: ['copa_recursos_origen_nacional.total_general', 'copa_reca_rop', 'copa_gastos_fte'],
         income_scope: 'RON + ROP brutos de toda la provincia, sin descontar coparticipación municipal. Los filtros de fuente, jurisdicción y partida se aplican al gasto.',
     };

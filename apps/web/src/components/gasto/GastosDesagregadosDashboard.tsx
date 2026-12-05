@@ -165,6 +165,7 @@ export type DesagregadoResponse = {
   monthly_jurisdicciones_rubros: MonthlyJurisdictionRubroRow[];
   ejecucion_hasta_corte?: MonthlyJurisdictionRubroRow[];
   creditos_vigentes?: MonthlyJurisdictionRubroRow[];
+  personal_ejecucion?: (MonthlyJurisdictionRubroRow & { estado: "Ordenado" | "Pagado" })[];
   jurisdiccion_subpartidas: JurisdictionSubpartidaRow[];
   controles: Controls;
   ministerial_analysis: MinisterialAnalysis;
@@ -425,37 +426,27 @@ export default function GastosDesagregadosDashboard({
               ))}
             </select>
           </div>
-          <div className="sf-group">
-            <label htmlFor="desagregado-jurisdiction">Jurisdicción</label>
-            <select
-              id="desagregado-jurisdiction"
-              value={jurisdiction}
-              disabled={singleInstitution}
-              onChange={(e) => {
+          {singleInstitution ? (
+            <div className="sf-group">
+              <label htmlFor="desagregado-jurisdiction">Jurisdicción</label>
+              <input id="desagregado-jurisdiction" value={access.jurisdictions[0].name} readOnly />
+            </div>
+          ) : (
+            <GastoMultiSelect
+              label="Jurisdicción"
+              options={institutionOnly
+                ? access.jurisdictions.map(({ code, name }) => ({ codigo: code, nombre: name }))
+                : data.meta.available.jurisdicciones}
+              selected={jurisdiction === "TODAS" ? [] : [Number(jurisdiction)]}
+              onChange={([code]) => {
                 markChange();
-                setJurisdiction(e.target.value);
+                setJurisdiction(code === undefined ? "TODAS" : String(code));
               }}
-            >
-              {!singleInstitution && (
-                <option value="TODAS">
-                  {institutionOnly
-                    ? "Instituciones autorizadas"
-                    : "Todas las jurisdicciones"}
-                </option>
-              )}
-              {(institutionOnly
-                ? access.jurisdictions.map((j) => ({
-                    codigo: j.code,
-                    nombre: j.name,
-                  }))
-                : data.meta.available.jurisdicciones
-              ).map((j) => (
-                <option key={j.codigo} value={j.codigo}>
-                  {j.nombre}
-                </option>
-              ))}
-            </select>
-          </div>
+              allLabel={institutionOnly ? "Instituciones autorizadas" : "Todas las jurisdicciones"}
+              jurisdiction
+              single
+            />
+          )}
           <GastoMultiSelect
             label="Partidas"
             options={data.meta.available.partidas}

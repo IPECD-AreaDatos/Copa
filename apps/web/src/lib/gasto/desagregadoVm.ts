@@ -15,6 +15,18 @@ export const normalizeSearch = (text: string) =>
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
+
+const JURISDICTION_CONNECTORS = new Set(["de", "del", "la", "las", "el", "los", "y"]);
+
+export function matchesJurisdiction(option: { codigo: number; nombre: string }, query: string) {
+  const tokenize = (text: string) => normalizeSearch(text).match(/[a-z0-9]+/g) ?? [];
+  const terms = tokenize(query).filter((term) => !JURISDICTION_CONNECTORS.has(term));
+  const words = tokenize(option.nombre).filter((term) => !JURISDICTION_CONNECTORS.has(term));
+  const acronym = words.map((word) => word[0]).join("");
+  return terms.every((term) => /^\d+$/.test(term)
+    ? term === String(option.codigo)
+    : term === acronym || words.some((word) => word.startsWith(term)));
+}
 type AccountRow = DesagregadoResponse["jurisdiccion_subpartidas"][number];
 export type MatrixRow = {
   id: string;
@@ -80,6 +92,8 @@ export function scopeDashboardJurisdictions(
     monthly_jurisdicciones_rubros: monthlyJurisdictions,
     ejecucion_hasta_corte: data.ejecucion_hasta_corte?.filter((r) => codes.includes(r.codigo)),
     creditos_vigentes: data.creditos_vigentes?.filter((r) => codes.includes(r.codigo)),
+    personal_ejecucion: data.personal_ejecucion?.filter((r) => codes.includes(r.codigo)),
+    modificaciones_presupuestarias: data.modificaciones_presupuestarias?.filter((r) => codes.includes(r.codigo)) ?? [],
     monthly_rubros: [...monthlyRubros.values()],
     jurisdiccion_subpartidas: data.jurisdiccion_subpartidas.filter((r) =>
       codes.includes(r.jurisdiccion.codigo),
@@ -170,7 +184,7 @@ function completeSum(values: (number | null)[]) {
     : null;
 }
 
-export function buildProjectionRows(data: DesagregadoResponse) {
+export function buildProjectionRows(data: DesagregadoResponse, payrollBasis: "Ordenado" | "Pagado" = "Ordenado") {
   if (data.meta.is_snapshot) return [];
   const selected = data.monthly_jurisdicciones_rubros;
   const yearToDate = data.ejecucion_hasta_corte ?? selected;
@@ -178,17 +192,22 @@ export function buildProjectionRows(data: DesagregadoResponse) {
   const monthly = amountsByJurisdictionAndRubro(selected).amounts;
   const { amounts: yearAmounts, loadedByJurisdiction } = amountsByJurisdictionAndRubro(yearToDate);
   const creditAmounts = amountsByJurisdictionAndRubro(credits).amounts;
+  const payroll = data.personal_ejecucion;
+  const payrollAmounts = payroll === undefined
+    ? null
+    : amountsByJurisdictionAndRubro(payroll.filter((row) => row.estado === payrollBasis));
   const loadedMonths = new Set(data.monthly.map((r) => r.mes));
   const referenceMonth = data.meta.selected?.mesHasta
     ?? data.meta.requested?.mesHasta
     ?? Math.max(0, ...loadedMonths);
   const fiscalMonths = Array.from({ length: referenceMonth }, (_, index) => index + 1);
+  const selectedMonths = fiscalMonths.filter((month) => month >= (data.meta.selected?.mesDesde ?? 1));
   const monthsRemaining = 12 - referenceMonth;
   const creditMonth = Math.max(0, ...credits.map((r) => r.mes)) || null;
   const selections = new Map<string, { jurisdiction: string; total: number }>(buildMatrixRows(data).flatMap((row) => Object.entries(row.rubros)
     .map(([rubro, total]) => [`${row.id}|${rubro}`, { jurisdiction: row.label, total }] as const)));
   const names = new Map(data.jurisdicciones.map((row) => [row.codigo, row.nombre]));
-  for (const row of [...yearToDate, ...credits]) {
+  for (const row of [...yearToDate, ...credits, ...(payroll ?? [])]) {
     const id = `${row.codigo}|${groupedRubro(row.rubro.codigo)}`;
     if (!selections.has(id)) {
       selections.set(id, { jurisdiction: row.nombre ?? names.get(row.codigo) ?? `Jurisdicción ${row.codigo}`, total: 0 });
@@ -197,12 +216,18 @@ export function buildProjectionRows(data: DesagregadoResponse) {
 
   const rows = [...selections].map(([id, { jurisdiction, total }]) => {
     const [jurisdictionCode, code] = id.split("|");
-    const coverage = loadedByJurisdiction.get(Number(jurisdictionCode));
-    const amounts = yearAmounts.get(id);
+    const personal = code === "personal";
+    const basis = personal ? payrollAmounts : null;
+    const coverage = (basis?.loadedByJurisdiction ?? loadedByJurisdiction).get(Number(jurisdictionCode));
+    const amounts = (basis?.amounts ?? yearAmounts).get(id);
     const executed = coverage && fiscalMonths.every((month) => coverage.has(month))
       ? fiscalMonths.reduce((sum, month) => sum + (amounts?.get(month) ?? 0), 0)
       : null;
-    const personal = code === "personal";
+    const cutAmount = basis
+      ? (selectedMonths.every((month) => coverage?.has(month))
+        ? selectedMonths.reduce((sum, month) => sum + (amounts?.get(month) ?? 0), 0)
+        : null)
+      : total;
     const observed = personal ? [] : [...loadedMonths]
       .map((mes) => ({ mes, total: monthly.get(id)?.get(mes) ?? 0 }))
       .sort((a, b) => b.total - a.total || a.mes - b.mes);
@@ -210,6 +235,7 @@ export function buildProjectionRows(data: DesagregadoResponse) {
     const credit = creditMonth === null ? null : creditAmounts.get(id)?.get(creditMonth) ?? null;
     return {
       id, jurisdiction, total, personal, executed, credit, creditMonth, referenceMonth, monthsRemaining,
+      cutAmount,
       rubro: GROUPED_RUBRO_LABELS[code] ?? code,
       referenceAmount: coverage?.has(referenceMonth) ? amounts?.get(referenceMonth) ?? 0 : null,
       average: personal ? null : total / data.meta.requested_months,
@@ -222,16 +248,17 @@ export function buildProjectionRows(data: DesagregadoResponse) {
 
   const otherRows = rows.filter((row) => !row.personal)
     .sort((a, b) => a.jurisdiction.localeCompare(b.jurisdiction, "es") || a.rubro.localeCompare(b.rubro, "es"));
-  const payroll = rows.filter((row) => row.personal);
-  if (!payroll.length) return otherRows;
+  const payrollRows = rows.filter((row) => row.personal);
+  if (!payrollRows.length) return otherRows;
   return [{
-    ...payroll[0],
+    ...payrollRows[0],
     id: "personal",
     jurisdiction: "Selección completa",
-    total: payroll.reduce((sum, row) => sum + row.total, 0),
-    executed: completeSum(payroll.map(({ executed }) => executed)),
-    credit: completeSum(payroll.map(({ credit }) => credit)),
-    referenceAmount: completeSum(payroll.map(({ referenceAmount }) => referenceAmount)),
+    total: payrollRows.reduce((sum, row) => sum + row.total, 0),
+    cutAmount: completeSum(payrollRows.map(({ cutAmount }) => cutAmount)),
+    executed: completeSum(payrollRows.map(({ executed }) => executed)),
+    credit: completeSum(payrollRows.map(({ credit }) => credit)),
+    referenceAmount: completeSum(payrollRows.map(({ referenceAmount }) => referenceAmount)),
   }, ...otherRows];
 }
 

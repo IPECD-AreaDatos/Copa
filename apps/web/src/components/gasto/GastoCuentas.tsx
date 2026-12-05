@@ -52,6 +52,7 @@ export default function GastoCuentas({
               onChange={setJurisdictions}
               allLabel="Todas las jurisdicciones"
               searchLabel="Buscar jurisdicción"
+              jurisdiction
             />
           )}
           <button

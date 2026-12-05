@@ -9,6 +9,7 @@ import GastoMatriz from "./GastoMatriz";
 import { GastoEvolucion, MONTHS } from "./GastoEvolucion";
 import GastoProyeccion from "./GastoProyeccion";
 import GastoTreemap from "./GastoTreemap";
+import GastoMultiSelect from "./GastoMultiSelect";
 import type { DesagregadoResponse } from "./GastosDesagregadosDashboard";
 
 type Ranked = {
@@ -218,16 +219,16 @@ export default function GastoAnalisisMinisterial({
             </ul>
           </details>
         )}
-        <div className="desagregado-card-grid">
+        <div className="desagregado-card-grid gasto-universes-grid">
           {analysis.universes.map((u) => (
             <article key={u.id} className="ministerial-universe">
               <h3>{u.label}</h3>
               <strong>{format1M(u.total)}</strong>
               <GastoTreemap rubros={u.rubros} data={scopedData} />
-              <RankTable
-                rows={u.rubros}
-                denominator={`el total de «${u.label}»`}
-              />
+              <details className="analysis-block">
+                <summary>Detalle por rubro</summary>
+                <RankTable rows={u.rubros} denominator={`el total de «${u.label}»`} />
+              </details>
             </article>
           ))}
         </div>
@@ -304,20 +305,14 @@ export default function GastoAnalisisMinisterial({
         </h2>
         <div className="analysis-controls">
           {!single && (
-            <label>
-              Ministerio / organismo
-              <select
-                aria-label="Ministerio del ranking"
-                value={selectedJurisdiction ?? ""}
-                onChange={(event) => setJurisdiction(event.target.value)}
-              >
-                {analysis.matrix.map((j) => (
-                  <option key={j.id} value={j.id}>
-                    {j.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <GastoMultiSelect
+              label="Ministerio del ranking"
+              options={analysis.matrix.map(({ id, label }) => ({ codigo: Number(id), nombre: label }))}
+              selected={selectedJurisdiction ? [Number(selectedJurisdiction)] : []}
+              onChange={([code]) => setJurisdiction(String(code))}
+              jurisdiction
+              single
+            />
           )}
           <label>
             Tratamiento de bienes y servicios

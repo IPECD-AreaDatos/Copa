@@ -6,6 +6,7 @@ import DashboardShell from "@/components/layout/DashboardShell";
 import { isCopaAdmin } from "@/lib/access";
 import { useDashboardSession } from "@/hooks/useDashboardSession";
 import { fetchWithAuth } from "@/lib/api";
+import ProvisionadoEditor from "./ProvisionadoEditor";
 import styles from "./DataStatusDashboard.module.css";
 
 type Source = {
@@ -200,6 +201,8 @@ export default function DataStatusDashboard() {
         </div>
         {error && <p role="alert" className={styles.errorBox}>{error}{data && " Se conservan los resultados de la última consulta indicada arriba."}</p>}
         {failed > 0 && <p role="alert" className={styles.errorBox}>No respondieron {failed} fuente(s). Revisá los errores de consulta en la tabla.</p>}
+
+        <ProvisionadoEditor />
 
         {data && (
           <>

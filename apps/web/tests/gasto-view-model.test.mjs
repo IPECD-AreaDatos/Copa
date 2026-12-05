@@ -8,7 +8,7 @@ const exports = {};
 const filename = new URL('../src/lib/gasto/desagregadoVm.ts', import.meta.url);
 const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 vm.runInNewContext(code, { exports, Intl, Date }, { filename: filename.pathname });
-const { buildProjectionRows, projectionAtClose, buildAccountGroups, buildMatrixRows, sortMatrixRows, buildConcentration, scopeDashboardJurisdictions } = exports;
+const { buildProjectionRows, projectionAtClose, buildAccountGroups, buildMatrixRows, sortMatrixRows, buildConcentration, scopeDashboardJurisdictions, matchesJurisdiction } = exports;
 const account = (jurisdiction, code, total) => ({ jurisdiccion: { codigo: jurisdiction, nombre: `Jur ${jurisdiction}` }, partida: { codigo: Math.floor(code / 100) * 100 }, subpartida: { codigo: code, nombre: `Cuenta ${code}` }, total });
 const snapshot = () => ({
   meta: { requested_months: 4, is_snapshot: false, missing_months: [4] },
@@ -124,4 +124,35 @@ test('Personal consolida organismos, usa ejecución desde enero y el crédito de
   assert.equal(payroll.executed, 75);
   assert.equal(payroll.credit, 700);
   assert.equal(projectionAtClose(payroll.executed, payroll.referenceAmount * 1.1, payroll.monthsRemaining, 20), 755);
+});
+
+test('Personal usa una base propia, mantiene los faltantes de Pagado y respeta la jurisdicción', () => {
+  const data = snapshot();
+  data.meta.selected = { anio: 2026, mesDesde: 2, mesHasta: 2, estados: ['Comprometido'] };
+  const row = (codigo, mes, total, estado) => ({ codigo, mes, nombre: `Jur ${codigo}`, total, estado, rubro: { codigo: 'personal' } });
+  data.jurisdicciones_rubros = [{ codigo: 4, total: 90, rubro: { codigo: 'personal' } }];
+  data.monthly_jurisdicciones_rubros = [row(4, 2, 90, 'Comprometido')];
+  data.personal_ejecucion = [
+    row(4, 1, 10, 'Ordenado'), row(4, 2, 20, 'Ordenado'),
+    row(6, 1, 5, 'Ordenado'), row(6, 2, 15, 'Ordenado'),
+    row(4, 2, 18, 'Pagado'),
+  ];
+  const [ordenado] = buildProjectionRows(data);
+  assert.equal(ordenado.cutAmount, 35);
+  assert.equal(ordenado.executed, 50);
+  assert.equal(ordenado.referenceAmount, 35);
+  assert.equal(buildProjectionRows(data, 'Pagado')[0].referenceAmount, null);
+  const [salud] = buildProjectionRows(scopeDashboardJurisdictions(data, [4]), 'Pagado');
+  assert.equal(salud.referenceAmount, 18);
+  assert.equal(salud.cutAmount, 18);
+  assert.equal(salud.executed, null);
+});
+
+test('la búsqueda de jurisdicciones reconoce nombres abreviados, tildes, siglas y códigos exactos', () => {
+  const salud = { codigo: 4, nombre: 'MINISTERIO DE SALUD PÚBLICA' };
+  assert.ok(matchesJurisdiction(salud, 'min de salúd'));
+  assert.ok(matchesJurisdiction(salud, 'msp'));
+  assert.ok(matchesJurisdiction(salud, '4'));
+  assert.equal(matchesJurisdiction(salud, '14'), false);
+  assert.equal(matchesJurisdiction(salud, 'educación'), false);
 });

@@ -8,7 +8,7 @@ const { buildEconomicPosition } = require('../services/gasto-posicion');
 const { buildFilters, buildWhere, buildJurisdictionSubpartidaRows } = require('../services/gasto-desagregado');
 const { buildMinisterialAnalysis } = require('../services/gasto-ministerial');
 const { canAccessEconomicPosition } = require('../services/gasto-economic-access');
-const { loadProvisionedExpense } = require('../services/gasto-provisionado');
+const { loadProvisionedExpense, saveProvisionedExpense } = require('../services/gasto-provisionado');
 
 const counts = (anio, mes, count) => ['Comprometido', 'Ordenado', 'Cred Vig'].map((tipo_de_g) => ({ anio, mes, tipo_de_g, row_count: count }));
 test('abre enero–octubre; ignora noviembre en curso sin confundir menos movimientos con falta de carga', () => {
@@ -66,6 +66,7 @@ test('ingresos ausentes, parciales y meses en curso no se convierten en cero ni 
     assert.equal(result.monthly[1].ingresos, null);
     assert.equal(result.monthly[1].diferencia, null);
     assert.deepEqual(result.totals, { ingresos: null, gastos: 20, diferencia: null });
+    assert.deepEqual(result.comparison, { months: [1], ingresos: 110, gastos: 0, diferencia: 110 });
 });
 test('provisionado publica el último acumulado y su origen, incluido un cero informado', async () => {
     const folder = await mkdtemp(path.join(tmpdir(), 'copa-provisionado-'));
@@ -75,6 +76,11 @@ test('provisionado publica el último acumulado y su origen, incluido un cero in
         const report = { monto: 0, fecha_corte: '2026-11-30', fuente: 'Informe de prueba' };
         await writeFile(file, JSON.stringify(report));
         assert.deepEqual(await loadProvisionedExpense(file), report);
+        await assert.rejects(saveProvisionedExpense({ ...report, fecha_corte: '2026-11-31' }, file), { statusCode: 400 });
+        assert.deepEqual(await loadProvisionedExpense(file), report);
+        const updated = { monto: 1800000.25, fecha_corte: '2026-12-01', fuente: 'Informe corregido' };
+        assert.deepEqual(await saveProvisionedExpense(updated, file), updated);
+        assert.deepEqual(await loadProvisionedExpense(file), updated);
     } finally {
         await rm(folder, { recursive: true });
     }

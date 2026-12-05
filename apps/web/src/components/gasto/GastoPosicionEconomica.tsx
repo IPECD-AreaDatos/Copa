@@ -55,6 +55,7 @@ type Position = {
     gastos: number | null;
     diferencia: number | null;
   };
+  comparison?: Position["totals"] & { months: number[] };
   income_scope: string;
   sources: string[];
   provisionado?: { monto: number; fecha_corte: string; fuente: string } | null;
@@ -203,19 +204,15 @@ export default function GastoPosicionEconomica({ access }: { access?: CopaUser["
               ))}
             </select>
           </div>
-          <div className="sf-group">
-            <label htmlFor="posicion-jurisdiccion">Jurisdicción</label>
-            <select
-              id="posicion-jurisdiccion"
-              value={filters.jurisdiccion}
-              onChange={(event) => update({ jurisdiccion: event.target.value })}
-            >
-              <option value="">{institution ? "Jurisdicciones autorizadas" : "Todas"}</option>
-              {available.jurisdicciones.map(({ codigo, nombre }) => (
-                <option key={codigo} value={codigo}>{nombre}</option>
-              ))}
-            </select>
-          </div>
+          <GastoMultiSelect
+            label="Jurisdicción"
+            options={available.jurisdicciones}
+            selected={filters.jurisdiccion ? [Number(filters.jurisdiccion)] : []}
+            onChange={([code]) => update({ jurisdiccion: code === undefined ? "" : String(code) })}
+            allLabel={institution ? "Jurisdicciones autorizadas" : "Todas las jurisdicciones"}
+            jurisdiction
+            single
+          />
           <GastoMultiSelect
             label="Partidas"
             options={available.partidas}
@@ -312,6 +309,9 @@ function ComparacionEconomica({ query, filters, chartView, onChartViewChange }: 
   const incomplete = position.monthly.some(
     (r) => !r.ingresos_completos || r.gastos === null,
   );
+  const partial = incomplete && position.comparison?.months.length ? position.comparison : null;
+  const headlineTotals = partial ?? position.totals;
+  const comparableMonths = partial?.months.map((month) => MONTHS[month - 1].slice(0, 3).toLowerCase()).join(", ");
   const provisionado = position.provisionado;
   const combined = chartView === "combined";
   return (
@@ -323,32 +323,36 @@ function ComparacionEconomica({ query, filters, chartView, onChartViewChange }: 
           con el gasto del alcance seleccionado.
         </p>
         <p className="source-text">
-          Mismo período: {MONTHS[filters.mesDesde - 1]}–
+          Período seleccionado: {MONTHS[filters.mesDesde - 1]}–
           {MONTHS[filters.mesHasta - 1]} {filters.anio}. Gasto en estado{" "}
           {filters.estado}.
         </p>
+        {partial && <p className="desagregado-scope-note">
+          <strong>Meses comparables ({partial.months.length} de {position.monthly.length})</strong> {comparableMonths}.
+        </p>}
         <div className="desagregado-kpi-grid gasto-economic-kpis">
           <article className="kpi-card">
             <span className="kpi-label">
               Ingresos provinciales · RON + ROP brutos
             </span>
             <strong className="kpi-value">
-              {money(position.totals.ingresos)}
+              {money(headlineTotals.ingresos)}
             </strong>
           </article>
           <article className="kpi-card">
-            <span className="kpi-label">Gasto seleccionado</span>
+            <span className="kpi-label">{partial ? "Gasto de los meses comparables" : "Gasto seleccionado"}</span>
             <strong className="kpi-value">
-              {money(position.totals.gastos)}
+              {money(headlineTotals.gastos)}
             </strong>
           </article>
           <article className="kpi-card">
-            <span className="kpi-label">Ingresos menos gasto seleccionado</span>
+            <span className="kpi-label">Ingresos menos gasto</span>
             <strong className="kpi-value">
-              {money(position.totals.diferencia)}
+              {money(headlineTotals.diferencia)}
             </strong>
           </article>
         </div>
+        {partial && <p className="desagregado-scope-note"><strong>Gasto del período seleccionado</strong> {money(position.totals.gastos)}.</p>}
         <article className="gasto-provisionado-card">
           <div>
             <h3>Gasto provisionado</h3>
@@ -370,8 +374,7 @@ function ComparacionEconomica({ query, filters, chartView, onChartViewChange }: 
                   `${MONTHS[r.mes - 1]}: ${r.rop === null ? "falta ROP" : r.ron === null ? "falta RON" : r.gastos === null ? "falta gasto" : "ingresos incompletos"}`,
               )
               .join("; ")}
-            . No se calcula un total comparable ni una diferencia para los
-            períodos con información faltante.
+            . La diferencia usa solo los meses con ingresos y gastos completos.
           </p>
         )}
         <div className="gasto-chart-toolbar">
@@ -463,8 +466,15 @@ function ComparacionEconomica({ query, filters, chartView, onChartViewChange }: 
               ))}
             </tbody>
             <tfoot>
+              {partial && <tr>
+                <th>Subtotal de meses comparables</th>
+                <td colSpan={2} />
+                <td className="numeric">{money(partial.ingresos)}</td>
+                <td className="numeric">{money(partial.gastos)}</td>
+                <td className="numeric">{money(partial.diferencia)}</td>
+              </tr>}
               <tr>
-                <th>Total comparable</th>
+                <th>Total del período seleccionado</th>
                 <td colSpan={2} />
                 <td className="numeric">{money(position.totals.ingresos)}</td>
                 <td className="numeric">{money(position.totals.gastos)}</td>
